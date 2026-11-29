@@ -4,13 +4,13 @@ plates for a multi-head (multi-material) printer, as STL + 3MF.
 
 Plates (enclosure/print/):
   plate0_fit_coupon.3mf    PRINT FIRST: a full-depth 28 mm strip of the W end of base + lid -- both W snaps with
-                           their release buttons (the lid strip is held by its own two snaps, like the real lid),
+                           their press flaps (the lid strip is held by its own two snaps, like the real lid),
                            the 12 W-wall jack half-holes, the 12 W-column window pockets -- + 3 window plugs.
                            Same orientations and slicer settings as the real parts.
   plate1_lid_windows.3mf   the lid (top face down) + the 26 clear window plugs (visible face down) BESIDE it.
                            Object "lid" -> extruder 1 (case filament), object "windows" -> extruder 2 (clear);
                            extruder 2 is switched off once the windows are done (custom G-code at that height).
-  plate2_base.3mf          the base (bottom face down, turned 90 deg), release buttons printed in place.
+  plate2_base.3mf          the base (bottom face down, turned 90 deg), press flaps hanging from their hinges.
   *.stl                    the same objects one by one, already placed in plate coordinates.
   plates.json              assembly -> plate transform of every object (used by check_print.py).
 Settings: PRINT_SETTINGS.md. The 3MF carries a PrusaSlicer model config (object -> extruder, per-object
@@ -60,8 +60,8 @@ def mesh_of(shape, name):
 
 
 def seam_blockers(m, top):
-    """Faces (assembly frame) on which no seam may start: the tight fits. Jack half-holes (0.1 mm play), and in the base the release button's guide cylinder, its web hole and
-    the print-in-place gap faces (flange / wedge sides, chamber side walls). Written into the 3MF as PrusaSlicer
+    """Faces (assembly frame) on which no seam may start: the tight fits. Jack half-holes (0.1 mm play), and in the base the press flaps'
+    slot faces and the gap around the finger pad (a seam bump there could bridge the gap). Written into the 3MF as PrusaSlicer
     seam blockers, so the seam goes to a corner or a non-fit face instead."""
     c, n = m.triangles_center, m.face_normals
     x, y, z = c[:, 0], c[:, 1], c[:, 2]
@@ -78,16 +78,13 @@ def seam_blockers(m, top):
             u = y - E.IY1 if side == "N" else E.IY0 - y
             for cx in E.SNAP_N:
                 dx = x - cx
-                zone = (np.abs(dx) < E.FLANGE_XH + E.PIPX + 0.3) & (u > -0.2) & (u < E.WALL + 0.2) & \
-                       (z > E.Z_CH0 - 0.3) & (z < E.BTN_ZC + 4.5)
-                r = np.hypot(dx, z - E.BTN_ZC)
-                blk |= zone & (np.abs(r - E.BTN_D / 2) < tol)                       # button guide cylinder
-                blk |= zone & (u > E.U_FO - 0.1) & (np.abs(r - E.R_HOLE) < tol)       # web hole
-                for xh in (E.FLANGE_XH, E.WEDGE_XH, E.FLANGE_XH + E.PIPX):           # gap faces
+                zone = (np.abs(dx) < E.FLAP_XH + E.FLAP_SLOT + 0.3) & (u > E.U_S - 0.2) & (u < E.WALL + 0.2) & \
+                       (z > E.Z_FB - E.FLAP_SLOT - 0.3) & (z < E.Z_HINGE)
+                for xh in (E.FLAP_XH, E.FLAP_XH + E.FLAP_SLOT, E.PAD_XH, E.PAD_XH + E.PAD_CLR):   # flap slot / pad gap
                     blk |= zone & (np.abs(np.abs(dx) - xh) < tol) & (np.abs(n[:, 0]) > 0.9)
     # seam ENFORCERS on hidden / cosmetic faces next to the fits, so every loop that touches a fit has a place to go:
     # the inner faces of the W/E walls in the jack band (each wall piece between two jack notches is its own loop)
-    # and the printed release button's flush push face
+    # and the press flap's hidden inner face
     enf = np.zeros(len(c), bool)
     tz = m.triangles[:, :, 2]                           # a triangle is in the band when its z-RANGE overlaps it
     zlo, zhi = (E.PART - 0.05, E.PART + E.JACK_R + 0.6) if top else (E.PART - E.JACK_R - 0.6, E.PART + 0.05)
@@ -97,8 +94,9 @@ def seam_blockers(m, top):
     if not top:
         for side, sg in (("N", 1), ("S", -1)):
             u = y - E.IY1 if side == "N" else E.IY0 - y
-            for cx in E.SNAP_N:
-                enf |= (np.abs(x - cx) < E.BTN_D / 2 + 0.1) & (np.abs(u - (E.WALL - E.PIP_Y)) < 0.1) & (sg * n[:, 1] > 0.9)
+            for cx in E.SNAP_N:                    # the press flap's hidden inner face takes its seam
+                enf |= (np.abs(x - cx) < E.FLAP_XH - 0.2) & (np.abs(u - E.U_FI) < 0.1) & (sg * n[:, 1] < -0.9) & \
+                       (z > E.Z_FB) & (z < E.Z_HINGE - 0.2)
     m.metadata["block"] = blk & ~enf
     m.metadata["enforce"] = enf
     return m
@@ -117,7 +115,7 @@ def flip(m):
 
 
 def rot_z90(m):
-    """90 deg about z: the north wall (button faces) to the plate's left, the east wall to the rear"""
+    """90 deg about z: the north wall (press flaps) to the plate's left, the east wall to the rear"""
     return _apply(m, trimesh.transformations.rotation_matrix(np.pi / 2, [0, 0, 1]))
 
 
@@ -264,14 +262,14 @@ def main():
     s2 = save("plate2_base", [("base", base_p, 1)])
 
     # ---- plate 0: fit coupon (print first) ----
-    # A full-depth strip of the W end (x OX0..OX0+COUPON_W): base + lid with BOTH west snaps + release buttons
+    # A full-depth strip of the W end (x OX0..OX0+COUPON_W): base + lid with BOTH west snaps + press flaps
     # (the lid strip is held exactly like the real lid -- by the opposite snap, not by a stand-in), all 12 W-wall
     # jack half-holes and the 12 W-column window pockets. Same orientations and settings as the real parts.
     cx1 = E.OX0 + COUPON_W
     cb = base & box(E.OX0 - 1, cx1, E.OY0 - 1, E.OY1 + 1, E.Z_base_out - 1, E.PART + 5)
     cl = lid & box(E.OX0 - 1, cx1, E.OY0 - 1, E.OY1 + 1, E.Z_base_out - 1, E.Z_lid_out + 1)
     m_cl = seam_blockers(mesh_of(cl, "cl"), True)
-    assert m_cl.extents[2] > E.Z_lid_out - E.Z_HB - 0.5, "coupon lid strip lost its tongues"
+    assert m_cl.extents[2] > E.Z_lid_out - E.LUG_ZB - 0.5, "coupon lid strip lost its tongues"
     coupon = [("strip_base", rot_z90(seam_blockers(mesh_of(cb, "cb"), False))), ("strip_lid", flip(m_cl))]
     objs, x = [], MARGIN
     for name, m in coupon:
@@ -296,11 +294,11 @@ def main():
 
     vol = lambda m: m.volume / 1000.0
     print("print package -> %s" % HERE)
-    print("  plate0 fit coupon   %.0f x %.0f mm  (full-depth W-end strip: 2 snaps + buttons, 12 jack half-holes, "
+    print("  plate0 fit coupon   %.0f x %.0f mm  (full-depth W-end strip: 2 snaps + press flaps, 12 jack half-holes, "
           "12 window pockets; 2 channel + 1 status plug)" % tuple(s0[0][:2]))
     print("  plate1 lid+windows  %.0f x %.0f mm  lid %.1f cm3 (top down), 26 plugs %.2f cm3 (clear, beside it); "
           "nozzle 2 off at z %.1f" % (s1[0][0], s1[0][1], vol(lid_p), vol(win), t1_off[0]))
-    print("  plate2 base         %.0f x %.0f mm  base %.1f cm3 (bottom down, turned 90 deg, buttons printed in place)"
+    print("  plate2 base         %.0f x %.0f mm  base %.1f cm3 (bottom down, turned 90 deg, press flaps)"
           % (s2[0][0], s2[0][1], vol(base_p)))
     print("  window plugs: pocket - %.2f per side, ledge %.2f, spigot %.1f deep (tube - %.2f per side); worst plug "
           "intersection with the lid %.4f mm3" % (E.WIN_PLUG_CLR, E.WIN_FIT - E.WIN_PLUG_CLR, E.WIN_SPIGOT,

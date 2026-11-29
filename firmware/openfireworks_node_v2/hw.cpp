@@ -142,7 +142,11 @@ void hw_wdt_set_timeout(uint32_t timeout_ms)
 {
     wdt_hal_write_protect_disable(&s_rwdt);
     wdt_hal_feed(&s_rwdt);
-    wdt_hal_config_stage(&s_rwdt, WDT_STAGE0, wdt_ticks(timeout_ms), WDT_STAGE_ACTION_RESET_SYSTEM);
+    // Stage action RESET_RTC: resets the whole chip including the RTC domain and this watchdog (like
+    // power-on). RESET_SYSTEM left the RTC watchdog running with its short timeout, so it fired again inside
+    // the ROM boot and the chip reset in an endless loop (seen on the bench 2026-11-28 with the 5 ms reboot
+    // timeout). Same action for every timeout: armed 60 ms, disarmed 2 s, reboot 5 ms.
+    wdt_hal_config_stage(&s_rwdt, WDT_STAGE0, wdt_ticks(timeout_ms), WDT_STAGE_ACTION_RESET_RTC);
     wdt_hal_config_stage(&s_rwdt, WDT_STAGE1, 0, WDT_STAGE_ACTION_OFF);
     wdt_hal_config_stage(&s_rwdt, WDT_STAGE2, 0, WDT_STAGE_ACTION_OFF);
     wdt_hal_config_stage(&s_rwdt, WDT_STAGE3, 0, WDT_STAGE_ACTION_OFF);
@@ -163,8 +167,8 @@ uint32_t hw_wdt_timeout_ms(void) { return s_wdt_ms; }
 
 void hw_safe_reboot(void)
 {
-    // Never a CPU-only reset (it keeps the pin latches and the RMT): let the RTC watchdog do a full
-    // system reset after the outputs are safe.
+    // Never a CPU-only reset (it keeps the pin latches and the RMT): let the RTC watchdog reset the whole
+    // chip (RTC reset, like power-on; see hw_wdt_set_timeout) after the outputs are safe.
     hw_release_arm_pins_raw();
     s_fw_oe_cmd = false;
     s_fw_arm_cmd = false;

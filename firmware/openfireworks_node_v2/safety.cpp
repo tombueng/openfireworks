@@ -9,19 +9,28 @@
 #include <Arduino.h>
 #include <math.h>
 #include <stdarg.h>
+#include <atomic>
 #include "board.h"
 #include "hw.h"
 #include "adcmon.h"
 #include "leds.h"
 #include "olog.h"
+#include "stacks.h"
 #include "model.h"
 #include "identity.h"
 #include "net.h"
+#include "ota.h"
+#include "bb.h"
+#include "wifiman.h"
+#include "mesh.h"
+#include "ledpat.h"
 #include "safety.h"
 
 #include "esp_timer.h"
 #include "esp_rom_sys.h"
+#include "esp_attr.h"
 #include "driver/gpio.h"
+#include "driver/gptimer.h"
 #include "driver/temperature_sensor.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -53,13 +62,26 @@ static int64_t s_disarm_at_us = -1000000000LL;
 static float s_rest_v = 0.0f;           // resting VSYS, ~100 ms filter
 static bool s_rest_valid = false;
 
-static volatile bool s_nvs_busy = false;   // another task writes NVS: no arming meanwhile
+// Other tasks writing NVS (httpd, mesh): a counter, so two concurrent writers cannot clear each other's
+// claim. Atomic (several tasks); no arming while > 0.
+static std::atomic<int> s_nvs_busy{0};
 static volatile bool s_arming = false;     // arm sequence in progress
 static volatile bool s_net_ready = false;  // network start finished (self-test waits for it)
+static volatile int64_t s_reboot_at_us = 0;  // safety_request_reboot(): reboot due (0 = none)
+static const char *volatile s_reboot_why = "";
+static bool s_reboot_wait_logged = false;
+// Physical factory reset: BOOT held >= 10 s, press starting within 120 s after power-on / reset.
+static const int64_t FR_WINDOW_US = 120000000LL, FR_HOLD_US = 10000000LL;
+static int64_t s_fr_low_since = 0;      // BOOT press being counted (0 = none)
+static int64_t s_fr_high_since = 0;     // release glitch filter (a release counts after 50 ms)
+static bool s_fr_logged = false;
+static volatile bool s_fr_due = false;  // 10 s reached: reset at the next top-level loop pass
 static const uint32_t MIN_PULSE_GAP_US = 20000;  // >= 20 ms between pulses (hold-up recharge)
 static bool s_leds_ok = false;
 static volatile bool s_stop_req = false;
 static char s_stop_who[24] = "";
+static TaskHandle_t s_safety_th = nullptr;      // the safety task (STOP wakes it)
+static volatile bool s_in_cue_wait = false;     // blocked in the cue wait: safety_stop() / the wake timer notify it
 static uint32_t s_stop_gen = 0;
 
 #if OFW_ARMING
@@ -67,6 +89,7 @@ static int64_t s_armed_at_us = 0;
 static float s_armed_rest_v = 0.0f;     // resting VSYS when armed (pulse clamp)
 static bool s_arm_pending = false;      // web arm request waiting for the BOOT button
 static int64_t s_arm_deadline_us = 0;
+static int64_t s_arm_req_us = 0;        // when the pending web arm request was made
 static int64_t s_btn_low_since = 0;
 static int64_t s_btn_high_since = 0;   // release seen before the press counts (review 2 #2)
 static int64_t s_btn_held_since = 0;
@@ -76,9 +99,68 @@ static bool s_seq_running = false;
 static Cue s_seq[MAX_CUES];
 static int s_seq_n = 0, s_seq_idx = 0;
 static int64_t s_seq_t0 = 0;
+// fleet-synchronous start (FLEET_DESIGN 12f): the list runs on the fleet clock from fleet time T
+static bool s_seq_fleet = false;
+static int64_t s_seq_T_fus = 0;
+static bool s_seq_started = false;   // T reached
+struct CueLog {                      // last cue executions (USB "seq log")
+    uint16_t idx;
+    uint8_t ch, sim;
+    int64_t fleet_us;                // fleet time of the execution (0 = not a fleet start: local time)
+    int32_t late_us;                 // vs the due time (T + t_cue)
+    int32_t gap_us;                  // time since the previous seq_step call (a late cue: what held the task)
+};
+static int64_t s_seq_prev_call_us = 0;
+static int32_t s_prof_max[4];          // loop profile while a list runs: queue wait, command, supervise, seq + rest
+static uint32_t s_prof_n = 0, s_prof_slow = 0;
+static CueLog s_cuelog[16];
+static int s_cuelog_i = 0, s_cuelog_n = 0;
 #endif
+#if OFW_BENCH
+// Simulated arming (bench build ONLY, USB / fleet command "bench simarm <s>"): a cue list can be started and runs
+// with its exact timing, but every cue is only logged -- nothing is driven (no barrier, chain, RMT or LED change),
+// the state stays as it is (also FAULT). For timing tests of the fleet start without a firing board. Ends after its
+// window (<= 600 s), at the end of the list, by STOP or disarm, and never coexists with a real arming.
+static int64_t s_sim_until_us = 0;           // safety task only
+static volatile uint32_t s_sim_until_ms = 0;  // the same for other tasks (32 bit: no torn read), 0 = off
+static void sim_set(int64_t until_us)
+{
+    s_sim_until_us = until_us;
+    s_sim_until_ms = until_us ? (uint32_t)(until_us / 1000) | 1u : 0;
+}
+static bool sim_on(void) { return s_sim_until_us && esp_timer_get_time() < s_sim_until_us && s_state != ST_ARMED; }
+static bool s_sim_on_flag(void) { return s_sim_until_us != 0; }  // a window is set (expired or not)
+static bool sim_on_any_task(void)
+{
+    uint32_t u = s_sim_until_ms;
+    return u && (int32_t)(u - (uint32_t)(esp_timer_get_time() / 1000)) > 0;
+}
+static int64_t sim_left_ms(void) { return sim_on() ? (s_sim_until_us - esp_timer_get_time()) / 1000 : 0; }
+#else
+static inline bool sim_on(void) { return false; }
+static inline bool sim_on_any_task(void) { return false; }
+static inline bool s_sim_on_flag(void) { return false; }
+static inline int64_t sim_left_ms(void) { return 0; }
+#endif
+// Show start record for the fleet STATUS (safety_show_info)
+static portMUX_TYPE s_show_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t s_show_st = 0;
+static int32_t s_show_first_us = INT32_MIN, s_show_max_us = 0;
+static uint32_t s_show_T_ms = 0;
+[[maybe_unused]] static void show_set(uint8_t st)
+{
+    portENTER_CRITICAL(&s_show_mux);
+    s_show_st = st;
+    if (st == SHOW_REFUSED || st == SHOW_NOLIST) {  // a start that did not happen: no lateness to show
+        s_show_first_us = INT32_MIN;
+        s_show_max_us = 0;
+        s_show_T_ms = 0;
+    }
+    portEXIT_CRITICAL(&s_show_mux);
+}
 [[maybe_unused]] static Cue s_seq_upl[MAX_CUES];         // uploaded cue list (web), guarded by s_seq_mtx
 [[maybe_unused]] static int s_seq_upl_n = 0;
+static volatile bool s_seq_ended = false;  // the loaded list ran (completed or stopped): no longer "live"
 static SemaphoreHandle_t s_seq_mtx = nullptr;
 
 static QueueHandle_t s_cmdq = nullptr;
@@ -86,7 +168,20 @@ struct Cmd {
     char line[100];
     uint32_t gen;    // STOP generation at enqueue time (review 2 #1)
     int64_t t_us;    // enqueue time
+    uint32_t tag;    // fleet command id (0 = none): result kept for safety_cmd_result()
 };
+// Results of tagged (fleet) commands: the events the command produced.
+struct CmdRes {
+    uint32_t tag;
+    char msg[100];
+};
+static CmdRes s_res[4];
+static int s_res_i = 0;
+static portMUX_TYPE s_res_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t s_ev_total = 0;      // events logged since boot (result capture)
+static volatile int64_t s_stop_done_us = 0;   // last STOP handled (fleet STOP latency)
+static volatile int64_t s_remote_press_us = 0;  // BOOT press on another node (flooded)
+static portMUX_TYPE s_press_mux = portMUX_INITIALIZER_UNLOCKED;  // (64-bit value between two tasks)
 
 static SemaphoreHandle_t s_snap_mtx = nullptr;
 static DevInfo s_snap_dev;
@@ -116,8 +211,10 @@ void model_event(const char *fmt, ...)
     memcpy(e.msg, m, sizeof(m));
     s_ev_head = (s_ev_head + 1) % NEVENTS;
     if (s_ev_count < NEVENTS) s_ev_count++;
+    s_ev_total = s_ev_total + 1;
     portEXIT_CRITICAL(&s_ev_mux);
     olog("[%lu.%03lu] %s\n", (unsigned long)(t / 1000), (unsigned long)(t % 1000), m);
+    bb_event(m);  // black box (RAM ring; flash only while disarmed)
 }
 
 int model_events(Event *out, int max)
@@ -136,6 +233,7 @@ int model_events(Event *out, int max)
 // Basic helpers
 // =============================================================================================
 static void supervise(void);
+static void factory_reset_now(const char *who);
 static void disarm_internal(const char *why, bool fault_after);
 static void publish(void);
 
@@ -155,9 +253,13 @@ static void enter_fault(const char *why)
     s_led_auto = true;
     hw_wdt_set_timeout(WDT_DISARMED_MS);  // before any WiFi call (review 2 #15)
 #if OFW_ARMING
+    if (s_seq_running) show_set(SHOW_STOPPED);
     s_seq_running = false;
     s_arm_pending = false;
     net_armed_txpower(false);
+#endif
+#if OFW_BENCH
+    sim_set(0);
 #endif
     if (s_state != ST_FAULT) {
         snprintf(s_fault, sizeof(s_fault), "%s", why);
@@ -334,34 +436,142 @@ static void led_channels(bool blink)
     }
 }
 
-static void led_status(void)
+// Status display (ledpat.h, FLEET_DESIGN 12f): head 0 = safety, head 1 = fleet / radio, both from led_codes() --
+// the same codes go to the mesh STATUS record (UI mirror). Evaluated every 10 ms; a frame is sent only when a colour
+// changed (or every 200 ms) and never in the 5 ms before a due cue (leds_show waits for a previous frame still on the
+// wire, <= 1.1 ms; the inputs from other tasks are lock-free).
+static int64_t s_num_t0 = 0;           // power-up number blink: local start time (0 = not started yet)
+static int64_t s_led_next = 0;         // next evaluation (local time): on the fleet 10 ms grid when synced
+static int64_t s_led_shown_us = 0;     // last frame sent
+static uint32_t s_ledmon_last = 0xFFFFFFFFu;
+#if OFW_ARMING
+static int64_t s_seq_next_us = 0;      // local time of the next due cue while a sequence runs (0 = none)
+#endif
+
+static bool any_plug(void)
+{
+    for (int ch = 0; ch < NCH; ++ch)
+        if (s_ch[ch].cls == C_MATCH || s_ch[ch].cls == C_OPEN || s_ch[ch].cls == C_SHORT) return true;
+    return false;
+}
+
+static void led_status(bool force = true)
 {
     int64_t t = now_us();
+    uint32_t tl = (uint32_t)(t / 1000);
     bool blink = ((t / 250000) & 1) != 0;
-    [[maybe_unused]] bool fast = ((t / 62500) & 1) != 0;
-    Rgb h0;
-    switch (s_state) {
-        case ST_BOOT: h0 = rgb(0, 0, LV); break;
-        case ST_SAFE:
+    uint32_t mw = led_mesh_word();
+    int64_t fus = 0;
+    bool fsync = (mw & LMW_SYNC) && mesh_fleet_us(&fus);
+    uint32_t grid = fsync ? (uint32_t)(fus / 1000) : tl;  // all synced nodes: the same phase
+    int64_t fr = s_fr_low_since ? t - s_fr_low_since : 0;
+    uint8_t lf = safety_live_flags();
+    LedIn in = {};
+    in.state = (uint8_t)s_state;
 #if OFW_ARMING
-            if (s_arm_pending) {
-                h0 = fast ? rgb(48, 0, 0) : rgb(LV, LV, LV);
-                break;
-            }
+    in.arm_pending = s_arm_pending;
 #endif
-            h0 = s_busy ? rgb(0, LV / 2, LV) : (s_st.overall == TR_PASS ? rgb(0, LV, 0) : rgb(LV, LV, 0));
-            break;
-        case ST_ARMED: h0 = blink ? rgb(48, 0, 0) : rgb(4, 0, 0); break;
-        default: h0 = blink ? rgb(LV, 0, LV) : rgb(0, 0, 0); break;
+    in.busy = s_busy;
+    in.selftest_ok = s_st.overall == TR_PASS;
+    in.batt_low = s_rest_valid && s_rest_v >= VSYS_PRESENT_V && s_rest_v < ARM_MIN_REST_V;
+    in.freset = fr >= 1000000 || s_fr_due;
+    in.live = (lf & (LIVE_ARMED | LIVE_ARMING | LIVE_PENDING | LIVE_SEQ_RUN)) != 0;
+    in.mode = (uint8_t)(mw & 3);
+    in.alone = mw & LMW_ALONE;
+    in.master = mw & LMW_MASTER;
+    in.weak = mw & LMW_WEAK;
+    in.ota = mw & LMW_OTA;
+    in.synced = fsync;
+    in.client = mw & LMW_CLIENT;
+    in.num = (uint8_t)(mw >> 8);
+    if (led_number_restart_take()) s_num_t0 = 0;                                // USB "lednum": once more
+    if (!s_num_t0 && in.num && in.mode == 2 && !in.live) s_num_t0 = t ? t : 1;  // once per boot
+    uint32_t tnum = s_num_t0 ? (uint32_t)((t - s_num_t0) / 1000) : 0;
+    in.number_now = s_num_t0 && tnum < ledpat_number_ms(in.num) && !in.live;
+    in.identify = led_identify_active();
+    LedCodes c = led_codes(in);
+    led_codes_publish((uint32_t)c.h0 | (uint32_t)c.h1 << 8 | (uint32_t)c.f << 16 | (uint32_t)c.num << 24);
+    LedRgb a = ledpat_head0(c, tl, grid), b = ledpat_head1(c, grid, tnum);
+    leds_set_head(0, rgb(a.r, a.g, a.b));
+    leds_set_head(1, rgb(b.r, b.g, b.b));
+    int pct = (int)((mw >> 16) & 0xFF) - 1;
+    if (c.f & LF_IDENT_ALL) {  // identify, nothing live: the channel LEDs blink with head 1
+        for (int ch = 0; ch < NCH; ++ch) leds_set_ch(ch, rgb(b.r, b.g, b.b));
+    } else if (pct >= 0 && !in.live && s_state != ST_ARMED && !s_arming && !any_plug()) {
+        int k = (pct * NCH + 50) / 100;  // update progress bar (only when no channel needs its diagnosis colour)
+        for (int ch = 0; ch < NCH; ++ch) leds_set_ch(ch, ch < k ? rgb(8, 0, 8) : rgb(0, 0, 0));
+    } else {
+        led_channels(blink);
     }
-    Rgb h1 = rgb(0, 0, 0);
-    if (s_rest_valid && s_rest_v >= VSYS_PRESENT_V) {
-        h1 = s_rest_v >= 5.0f ? rgb(0, LV, 0) : (s_rest_v >= ARM_MIN_REST_V ? rgb(LV, LV, 0) : rgb(LV, 0, 0));
+    if (in.freset) {  // factory-reset countdown: channels fill up
+        int k = s_fr_due ? NCH : (int)(fr * NCH / FR_HOLD_US);
+        for (int ch = 0; ch < NCH; ++ch) leds_set_ch(ch, ch < k ? rgb(LV, LV, LV) : rgb(0, 0, 0));
     }
-    leds_set_head(0, h0);
-    leds_set_head(1, h1);
-    led_channels(blink);
-    leds_show();
+    // next evaluation on the fleet 10 ms grid: every synced node changes its heads at the same fleet instants
+    s_led_next = t + (fsync ? 10000 - (fus % 10000 + 10000) % 10000 : 10000);
+    uint32_t h = leds_logical_hash();  // (compared with the last frame anyone sent: tests write frames too)
+    if (force || h != leds_sent_hash() || t - s_led_shown_us >= 200000) {
+        if (leds_show()) s_led_shown_us = t;
+    }
+    if (led_monitor_active()) {  // USB "ledmon": every change of the heads, with the fleet time
+        Rgb c0 = {0, 0, 0};
+        int nlit = leds_ch_lit(&c0);
+        uint32_t m = (uint32_t)a.r | (uint32_t)a.g << 8 | (uint32_t)a.b << 16;
+        m = m * 31u + ((uint32_t)b.r | (uint32_t)b.g << 8 | (uint32_t)b.b << 16) + c.f * 7u + c.h0 * 131u + c.h1 * 1031u;
+        m = m * 33u + (uint32_t)nlit * 977u + c0.r + c0.g * 3u + c0.b * 5u;
+        if (m != s_ledmon_last) {
+            s_ledmon_last = m;
+            olog("ledmon %s %lu.%03lu h0 %s (%u,%u,%u) | h1 %s%s%s%s%s (%u,%u,%u) | ch %d lit (%u,%u,%u)\n", fsync ? "F" : "L",
+                 (unsigned long)(grid / 1000), (unsigned long)(grid % 1000), LEDPAT_NAMES[c.h0], a.r, a.g, a.b, LEDPAT_NAMES[c.h1],
+                 c.f & LF_SYNC ? " +sync" : "", c.f & LF_MASTER ? " +master" : "", c.f & LF_CLIENT ? " +client" : "",
+                 c.f & LF_IDENT ? " +IDENTIFY" : "", b.r, b.g, b.b, nlit, c0.r, c0.g, c0.b);
+        }
+    } else {
+        s_ledmon_last = 0xFFFFFFFFu;
+    }
+}
+
+// BOOT held >= 10 s, press started within the first 120 s after power-on / reset, any state except
+// ARMED / arming / a pending web arm request (that one wants a short BOOT press: a press > 3 s is ignored
+// there, so the two never meet). A release shorter than 50 ms (bounce) does not cancel. The reset itself
+// runs from the safety task's top level (factory_reset_now), not inside a test or command.
+static void factory_btn_step(int64_t t)
+{
+    if (s_fr_due) return;
+    bool low = gpio_get_level((gpio_num_t)PIN_BOOT_BTN) == 0;
+#if OFW_ARMING
+    bool blocked = s_state == ST_ARMED || s_arming || s_arm_pending;
+#else
+    bool blocked = s_state == ST_ARMED || s_arming;
+#endif
+    if (blocked) {
+        s_fr_low_since = 0;
+        return;
+    }
+    if (low) {
+        s_fr_high_since = 0;
+        if (!s_fr_low_since && t < FR_WINDOW_US) {
+            s_fr_low_since = t;
+            s_fr_logged = false;
+        }
+    } else if (s_fr_low_since) {
+        if (!s_fr_high_since) s_fr_high_since = t;
+        if (t - s_fr_high_since > 50000) {
+            if (s_fr_logged) model_event("factory reset cancelled (BOOT released)");
+            s_fr_low_since = 0;
+        }
+        return;
+    }
+    if (!s_fr_low_since) return;
+    int64_t held = t - s_fr_low_since;
+    if (held >= 1000000 && !s_fr_logged) {
+        s_fr_logged = true;
+        model_event("BOOT held: factory reset in 9 s -- release to cancel");
+    }
+    if (held >= FR_HOLD_US) {
+        s_fr_due = true;
+        model_event("BOOT held 10 s: factory reset");
+    }
 }
 
 // =============================================================================================
@@ -401,7 +611,7 @@ static void publish(void)
     d.seq_running = s_seq_running;
     d.seq_idx = s_seq_idx;
     d.seq_n = s_seq_running ? s_seq_n : s_seq_upl_n;
-    d.seq_t_ms = s_seq_running ? (uint32_t)((now_us() - s_seq_t0) / 1000) : 0;
+    d.seq_t_ms = s_seq_running && now_us() > s_seq_t0 ? (uint32_t)((now_us() - s_seq_t0) / 1000) : 0;
     for (int ch = 0; ch < NCH; ++ch) s_ch[ch].eligible = ch_eligible(ch, nullptr);
 #endif
     memcpy(s_snap_ch, s_ch, sizeof(s_snap_ch));
@@ -412,9 +622,17 @@ bool model_snapshot(DevInfo *d, ChanInfo ch[NCH], int timeout_ms)
 {
     if (!s_snap_mtx || xSemaphoreTake(s_snap_mtx, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) return false;
     *d = s_snap_dev;
-    memcpy(ch, s_snap_ch, sizeof(s_snap_ch));
+    if (ch) memcpy(ch, s_snap_ch, sizeof(s_snap_ch));
     xSemaphoreGive(s_snap_mtx);
     return true;
+}
+
+int model_ch_classes(uint8_t cls[NCH])
+{
+    if (!s_snap_mtx || xSemaphoreTake(s_snap_mtx, pdMS_TO_TICKS(5)) != pdTRUE) return 0;
+    for (int i = 0; i < NCH; ++i) cls[i] = s_snap_ch[i].cls;
+    xSemaphoreGive(s_snap_mtx);
+    return NCH;
 }
 
 // =============================================================================================
@@ -428,8 +646,8 @@ static int64_t s_last_frame_seen_us = 0;
 [[maybe_unused]] static int64_t s_ratio_low_since = 0;
 static int64_t s_hot_since = 0;
 static int64_t s_oe_bad_since = 0;
-static int64_t s_led_next = 0;
 static int64_t s_pub_next = 0;
+static int32_t s_temp_read_max_us = 0;  // longest temperature sensor read (USB "seq log")
 static int64_t s_temp_next = 0;
 
 static void handle_stop(void)
@@ -437,9 +655,19 @@ static void handle_stop(void)
     if (!s_stop_req) return;
     s_stop_req = false;
     s_stop_gen++;
+    bb_stop(s_stop_who);
     if (s_cmdq) xQueueReset(s_cmdq);  // nothing queued before the STOP may run after it (review 2 #1)
+    s_stop_done_us = now_us();
 #if OFW_ARMING
     bool was_seq = s_seq_running, was_pending = s_arm_pending;
+    if (was_seq) {
+        s_seq_ended = true;
+        show_set(SHOW_STOPPED);
+    }
+#if OFW_BENCH
+    if (s_sim_until_us) model_event("STOP (%s): simulated arming ended", s_stop_who);
+    sim_set(0);
+#endif
     s_seq_running = false;
     s_arm_pending = false;
     if (s_state == ST_ARMED) {
@@ -546,8 +774,9 @@ static void supervise(void)
         }
         return;
     }
+    factory_btn_step(t);
 #if OFW_ARMING
-    if (s_state == ST_SAFE && gpio_get_level((gpio_num_t)PIN_BOOT_BTN) == 0) {
+    if (s_state == ST_SAFE && !s_fr_low_since && gpio_get_level((gpio_num_t)PIN_BOOT_BTN) == 0) {
         if (!s_btn_held_since) s_btn_held_since = t;
         if (t - s_btn_held_since > 10000000) {
             model_event("WARNING: BOOT button held > 10 s (stuck or pressed by the lid?)");
@@ -557,14 +786,28 @@ static void supervise(void)
         s_btn_held_since = 0;
     }
 #endif
-    if (s_tsens && s_state != ST_ARMED && t >= s_temp_next) {
+#if OFW_ARMING
+    bool seq_run = s_seq_running;
+#else
+    bool seq_run = false;
+#endif
+    // (the sensor read holds this task up to ~0.45 ms (measured): not while armed and not while a cue list runs)
+    if (s_tsens && s_state != ST_ARMED && !seq_run && t >= s_temp_next) {
         s_temp_next = t + 5000000;
         float c;
+        int64_t t0 = now_us();
         if (temperature_sensor_get_celsius(s_tsens, &c) == ESP_OK) s_temp_c = c;
+        int32_t d = (int32_t)(now_us() - t0);
+        if (d > s_temp_read_max_us) s_temp_read_max_us = d;
     }
     if (s_led_auto && !s_stream && t >= s_led_next) {
-        s_led_next = t + 200000;
-        led_status();
+        s_led_next = t + 10000;  // (led_status aligns it to the fleet grid)
+#if OFW_ARMING
+        bool hold = s_seq_running && s_seq_next_us && s_seq_next_us - t < 5000;  // keep the RMT free for a due cue
+#else
+        bool hold = false;
+#endif
+        if (!hold) led_status(false);
     }
     if (t >= s_pub_next) {
         s_pub_next = t + 100000;
@@ -576,6 +819,13 @@ static void supervise(void)
 // Live continuity monitor (disarmed, idle only): one channel per ~10 ms, a sweep every second.
 // =============================================================================================
 static int s_mon_phase = 0, s_mon_ch = 0;
+static bool s_bb_cont_after = false;  // black box: log the continuity of the first sweep after a disarm
+static void bb_cont_now(uint8_t when)  // the channel classes as they are now -> black box
+{
+    uint8_t cls[NCH];
+    for (int i = 0; i < NCH; ++i) cls[i] = s_ch[i].cls;
+    bb_cont(when, cls);
+}
 static int64_t s_mon_t = 0, s_mon_next_sweep = 0;
 static AdcAcc s_mon_a0;
 
@@ -630,6 +880,10 @@ static void monitor_step(void)
             if (++s_mon_ch >= NCH) {
                 mux_select(MUX_PARK);
                 s_mon_phase = 0;
+                if (s_bb_cont_after) {
+                    s_bb_cont_after = false;
+                    bb_cont_now(2);
+                }
                 s_mon_next_sweep = t + (int64_t)MONITOR_SWEEP_MS * 1000;
             } else {
                 s_mon_phase = 1;
@@ -1015,7 +1269,11 @@ static void disarm_internal(const char *why, bool fault_after)
     s_disarm_at_us = now_us();
     State prev = s_state;
     if (s_state == ST_ARMED) s_state = ST_SAFE;
+    if (s_seq_running) show_set(SHOW_STOPPED);
     s_seq_running = false;
+#if OFW_BENCH
+    sim_set(0);
+#endif
     int64_t t0 = now_us();
     bool dead = false;
     while (now_us() - t0 < (int64_t)DISARM_TIMEOUT_US + 2000) {
@@ -1038,6 +1296,7 @@ static void disarm_internal(const char *why, bool fault_after)
         enter_fault(why);
     }
     s_mon_next_sweep = 0;  // re-measure continuity right away
+    s_bb_cont_after = prev == ST_ARMED;  // black box: continuity after the show (first full sweep)
     publish();
 #else
     hw_fw_arm(false);
@@ -1070,6 +1329,10 @@ static bool prearm_checks(uint32_t allow_short, bool require_others_noplug)
 {
     if (s_state != ST_SAFE) {
         model_event("arm refused: state is %s", STATE_NAME[s_state]);
+        return false;
+    }
+    if (mesh_fota_busy()) {  // the origin of a fleet update holds no flash lock while it sends (review 2026-11-29)
+        model_event("arm refused: a fleet firmware update runs");
         return false;
     }
     if (!s_boot_ok || s_st.overall != TR_PASS) {
@@ -1122,6 +1385,10 @@ static bool prearm_checks(uint32_t allow_short, bool require_others_noplug)
 static bool do_arm(uint32_t allow_short, bool require_others_noplug)
 {
     uint32_t gen = s_stop_gen;
+    if (s_seq_running || s_sim_on_flag()) {  // a (simulated) list runs: it must never become a real show
+        model_event("arm refused: a cue list runs / simulated arming is on (stop it first)");
+        return false;
+    }
     if (!s_leds_ok) {
         model_event("arm refused: LEDs failed at boot (the armed state could not be shown)");
         return false;
@@ -1131,7 +1398,7 @@ static bool do_arm(uint32_t allow_short, bool require_others_noplug)
         return false;
     }
     s_arming = true;
-    if (s_nvs_busy) {
+    if (s_nvs_busy.load() > 0) {
         s_arming = false;
         model_event("arm refused: settings are being written, try again");
         return false;
@@ -1212,6 +1479,7 @@ static bool do_arm(uint32_t allow_short, bool require_others_noplug)
     for (int ch = 0; ch < NCH; ++ch) n += ch_eligible(ch, nullptr) ? 1 : 0;
     model_event("ARMED: %d channel(s) ready; VFIRE/VSYS %.2f at 1.5 ms, %.2f at 25 ms; rest %.2f V", n, ramp_ratio,
                 final_ratio, s_bt.rest_v);
+    bb_cont_now(1);
     publish();
     return true;
 }
@@ -1222,6 +1490,8 @@ struct FireReport {
     float vfire_before, vsys_before, vfire_1p5, vsys_min;
     const char *end_reason;
 };
+
+static bool seq_sleep_us(int64_t d);  // (cue wait section)
 
 // 6/firing: one channel, hardware-timed one-shot on FW_OE.
 static bool do_fire(int ch, uint32_t cmd_us, FireReport *r)
@@ -1246,8 +1516,19 @@ static bool do_fire(int ch, uint32_t cmd_us, FireReport *r)
         r->end_reason = "refused: LED transmission busy";
         return false;
     }
-    while (now_us() - s_last_pulse_end_us < (int64_t)MIN_PULSE_GAP_US) {  // hold-up recharge gap
+    // hold-up recharge gap: slept (the lower tasks run, so a STOP is received meanwhile), the last ~0.2 ms busy; a STOP
+    // raised meanwhile refuses this pulse (review 2026-11-29: the gap was busy for up to 20 ms, a STOP waited behind it
+    // and one more cue fired)
+    for (int64_t left; !s_stop_req && (left = (int64_t)MIN_PULSE_GAP_US - (now_us() - s_last_pulse_end_us)) > 400;) {
+        if (!seq_sleep_us(left - 200)) break;
         hw_wdt_feed();
+    }
+    while (!s_stop_req && now_us() - s_last_pulse_end_us < (int64_t)MIN_PULSE_GAP_US) {
+        hw_wdt_feed();
+    }
+    if (s_stop_req || s_state != ST_ARMED) {
+        r->end_reason = "refused: STOP";
+        return false;
     }
     uint32_t limit = (s_armed_rest_v < LOW_REST_FOR_8MS_V || s_rest_v < LOW_REST_FOR_8MS_V) ? FIRE_MAX_LOW_US
                                                                                             : FIRE_MAX_US;
@@ -1278,7 +1559,12 @@ static bool do_fire(int ch, uint32_t cmd_us, FireReport *r)
         r->end_reason = "refused: IDLE pre-load";
         return false;
     }
-    // 4. RMT one-shot
+    // 4. RMT one-shot (a STOP raised during the chain steps above still wins)
+    if (s_stop_req) {
+        hw_chain_apply(w_idle(MUX_PARK), nullptr);
+        r->end_reason = "refused: STOP";
+        return false;
+    }
     hw_wdt_feed();
     s_oe_phase = true;
     int64_t tcall = now_us();
@@ -1366,7 +1652,7 @@ static bool do_fire(int ch, uint32_t cmd_us, FireReport *r)
     }
     if (backstop) model_event("ERROR: RMT backstop ended the CH%d pulse (safety loop late)", ch);
     hw_chain_latch();
-    led_status();
+    s_led_next = 0;  // status display at the next supervisor pass (with the hold before a due cue)
     return !abort;
 }
 
@@ -1392,6 +1678,7 @@ static bool fire_channel(int ch, uint32_t pulse_us, const char *src, bool bypass
     }
     model_event("FIRE CH%d (%s): %s; %.2f ms; VSYS %.2f->%.2f V; VFIRE@1.5ms %.2f V", ch, src, r.end_reason,
                 r.pulse_us / 1000.0f, r.vsys_before, r.vsys_min, r.vfire_1p5);
+    if (r.started) bb_pulse((uint8_t)ch, c.fire_res, r.pulse_us, r.vsys_before, r.vsys_min, src, r.end_reason);
     publish();
     return ok;
 }
@@ -1413,6 +1700,8 @@ static void request_arm(bool from_web)
         s_btn_deb_low = false;
         s_btn_raw_since = 0;
         s_arm_pending = true;
+        s_arm_req_us = now_us();
+        safety_remote_press(0);  // only a press after this request counts (sets 1: older than the request)
         s_arm_deadline_us = now_us() + (int64_t)ARM_BUTTON_WINDOW_MS * 1000;
         s_btn_low_since = 0;
         model_event("arm requested (web): press BOOT on the node within %lu s",
@@ -1434,6 +1723,22 @@ static void arm_pending_step(void)
         s_arm_pending = false;
         model_event("arm request expired (BOOT not pressed)");
         return;
+    }
+    // BOOT pressed on another node of the fleet (design section 7): the pressing node applied the same
+    // press rules (debounce, released before, 50 ms .. 3 s); it counts only inside this pending window.
+    {
+        portENTER_CRITICAL(&s_press_mux);
+        int64_t rp = s_remote_press_us;
+        s_remote_press_us = 0;
+        portEXIT_CRITICAL(&s_press_mux);
+        if (rp) {
+            if (rp > s_arm_req_us && rp <= t) {
+                s_arm_pending = false;
+                model_event("BOOT pressed on another fleet node: arming");
+                do_arm(0, false);
+                return;
+            }
+        }
     }
     // Debounce first (a level counts after 20 ms stable, review 3 #B), then: a press counts only after
     // the button was released for >= 100 ms; it must last 50 ms .. 3 s and is taken on release.
@@ -1467,35 +1772,212 @@ static void arm_pending_step(void)
     }
 }
 
+// A list started under the bench simulation stays simulated to its end (latched: it can never fire, and it ends if the
+// node gets armed meanwhile -- arming is refused while it runs anyway).
+static bool s_seq_sim = false;
+static bool seq_armed_ok(void) { return s_seq_sim ? sim_on() : s_state == ST_ARMED; }
+
+// The task loop runs every 1-2 ms (a 1-tick queue wait ends after 1 or 2 ticks: measured gaps up to 2.0 ms), so a cue
+// due within 3 ms is waited for here, exact to a few us. The wait sleeps (the lower tasks -- mesh, WiFi, web -- run, so a
+// STOP is received and handled at once: safety_stop() wakes this task) until SEQ_WAKE_EARLY_US before the due time (a
+// one-shot hardware timer interrupt wakes it), and only that last part is busy (the old wait was busy for up to 3.5 ms:
+// a STOP arriving meanwhile waited for it, and a dense list starved the WiFi task).
+static const int64_t SEQ_SPIN_US = 3000;
+static const int64_t SEQ_WAKE_EARLY_US = 250;
+static gptimer_handle_t s_wake_tmr = nullptr;
+static int32_t s_wait_wake_late_max = 0;  // timer wake after the planned instant (USB "seq log")
+static int32_t s_wait_busy_max = 0;       // longest busy part of one wait
+static uint32_t s_wait_sleeps = 0, s_wait_late_cues = 0;
+
+static bool IRAM_ATTR wake_tmr_isr(gptimer_handle_t t, const gptimer_alarm_event_data_t *e, void *arg)
+{
+    (void)t;
+    (void)e;
+    (void)arg;
+    BaseType_t hp = pdFALSE;
+    if (s_in_cue_wait && s_safety_th) vTaskNotifyGiveFromISR(s_safety_th, &hp);
+    return hp == pdTRUE;
+}
+
+static void wake_tmr_init(void)
+{
+    gptimer_config_t c = {};
+    c.clk_src = GPTIMER_CLK_SRC_DEFAULT;
+    c.direction = GPTIMER_COUNT_UP;
+    c.resolution_hz = 1000000;
+    c.intr_priority = 3;  // above the WiFi interrupts (level 1)
+    gptimer_handle_t t = nullptr;
+    if (gptimer_new_timer(&c, &t) != ESP_OK) return;
+    gptimer_event_callbacks_t cb = {};
+    cb.on_alarm = wake_tmr_isr;
+    if (gptimer_register_event_callbacks(t, &cb, nullptr) != ESP_OK || gptimer_enable(t) != ESP_OK) {
+        gptimer_del_timer(t);
+        return;  // without the timer the wait stays busy (the old behaviour)
+    }
+    s_wake_tmr = t;
+}
+
+// us since the start of the running list: fleet clock for a fleet start (*sy = synced), else local
+static int64_t seq_elapsed(bool *sy)
+{
+    if (!s_seq_fleet) {
+        *sy = true;
+        return now_us() - s_seq_t0;
+    }
+    int64_t f = 0;
+    *sy = mesh_fleet_us(&f);
+    return f - s_seq_T_fus;
+}
+
+// Sleep for d us (or until a STOP). Lower tasks run meanwhile. Returns false if it could not sleep.
+static bool seq_sleep_us(int64_t d)
+{
+    if (!s_wake_tmr || d <= 0) return false;
+    gptimer_alarm_config_t a = {};
+    a.alarm_count = (uint64_t)d;
+    if (gptimer_set_raw_count(s_wake_tmr, 0) != ESP_OK || gptimer_set_alarm_action(s_wake_tmr, &a) != ESP_OK) return false;
+    ulTaskNotifyTake(pdTRUE, 0);  // nothing stale
+    int64_t t0 = now_us();
+    s_in_cue_wait = true;  // before the STOP check: safety_stop() sets the flag first, then looks at this one
+    if (s_stop_req || gptimer_start(s_wake_tmr) != ESP_OK) {
+        s_in_cue_wait = false;
+        return false;
+    }
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5));  // timer, STOP, or (bounded) 4-5 ms
+    s_in_cue_wait = false;
+    gptimer_stop(s_wake_tmr);
+    ulTaskNotifyTake(pdTRUE, 0);  // a timer interrupt that raced the STOP leaves nothing behind
+    int32_t late = (int32_t)(now_us() - t0 - d);
+    if (!s_stop_req && late > s_wait_wake_late_max) s_wait_wake_late_max = late;
+    s_wait_sleeps++;
+    return true;
+}
+
+// Wait until the list's own clock (the fleet clock for a fleet start) reaches `due` -- on that clock, not on a local
+// deadline: the two differ by a few us, and a wait that ended 1 us early made the cue a whole loop pass (~1 ms) late
+// (found in the bench test). Bounded (SEQ_SPIN_US + 0.5 ms per call), ends at a STOP. Returns the elapsed time reached.
+static int64_t seq_spin_until(int64_t due, int64_t t_start_local)
+{
+    bool sy, slept = false;
+    int64_t t = seq_elapsed(&sy);
+    for (int i = 0; i < 4 && !s_stop_req && due - t > SEQ_WAKE_EARLY_US + 50 && now_us() - t_start_local < SEQ_SPIN_US; ++i) {
+        if (!seq_sleep_us(due - t - SEQ_WAKE_EARLY_US)) break;
+        slept = true;
+        hw_wdt_feed();
+        t = seq_elapsed(&sy);
+    }
+    if (slept && t > due + 20 && !s_stop_req) s_wait_late_cues++;  // the wake came too late for this cue (> 20 us)
+    int64_t b0 = now_us();
+    while (t < due && !s_stop_req && now_us() - t_start_local < SEQ_SPIN_US + 500) {
+        hw_wdt_feed();
+        t = seq_elapsed(&sy);
+    }
+    int32_t busy = (int32_t)(now_us() - b0);
+    if (busy > s_wait_busy_max) s_wait_busy_max = busy;
+    return t;
+}
+
+static void seq_end(uint8_t show, const char *msg)
+{
+    s_seq_running = false;
+    s_seq_ended = true;
+    s_seq_next_us = 0;
+    show_set(show);
+    if (msg) model_event("%s", msg);
+}
+
 static void seq_step(void)
 {
-    if (!s_seq_running) return;
-    if (s_state != ST_ARMED) {
-        s_seq_running = false;
-        model_event("sequence stopped: not armed");
+    if (!s_seq_running) {
+        s_seq_prev_call_us = 0;
         return;
     }
-    int64_t t = now_us() - s_seq_t0;
+    int64_t gap = s_seq_prev_call_us ? now_us() - s_seq_prev_call_us : 0;
+    s_seq_prev_call_us = now_us();
+    bool before = s_seq_fleet && !s_seq_started;
+    if (!seq_armed_ok()) {
+        seq_end(before ? SHOW_REFUSED : SHOW_STOPPED, before ? "show NOT started: not armed at the start time" : "sequence stopped: not armed");
+        return;
+    }
+    bool sy;
+    int64_t tl = now_us();
+    int64_t t = seq_elapsed(&sy);
+    if (before && !sy) {  // never start on a clock that is not the fleet's
+        seq_end(SHOW_REFUSED, "show NOT started: fleet clock lost before the start time");
+        return;
+    }
+    int64_t spin_t0 = tl;  // one wait budget per call (start + first cue together <= SEQ_SPIN_US + 0.5 ms)
+    if (before && t >= -SEQ_SPIN_US && t < 0) {  // the start is close: wait for it here (a STOP still wins)
+        t = seq_spin_until(0, spin_t0);
+        if (s_stop_req) return;
+        tl = now_us();
+    }
+    if (before && t >= 0) {
+        s_seq_started = true;
+        show_set(SHOW_RUNNING);
+    }
+    if (s_seq_fleet && !s_seq_started) {
+        s_seq_next_us = tl - t + (s_seq_n ? (int64_t)s_seq[0].t_ms * 1000 : 0);
+        return;
+    }
     while (s_seq_idx < s_seq_n && t - (int64_t)s_seq[s_seq_idx].t_ms * 1000 > 2000000) {  // > 2 s late: skip
         model_event("cue %d (J%d) SKIPPED: %lld ms late", s_seq_idx + 1, s_seq[s_seq_idx].ch + 1,
                     (long long)((t - (int64_t)s_seq[s_seq_idx].t_ms * 1000) / 1000));
         s_seq_idx++;
     }
-    if (s_seq_idx < s_seq_n && (int64_t)s_seq[s_seq_idx].t_ms * 1000 <= t) {
-        const Cue &c = s_seq[s_seq_idx++];
-        char src[48];
-        int64_t late_ms = (t - (int64_t)c.t_ms * 1000) / 1000;
-        if (late_ms > 100) {
-            snprintf(src, sizeof(src), "cue %d, %lld ms late", s_seq_idx, (long long)late_ms);
-        } else {
-            snprintf(src, sizeof(src), "cue %d", s_seq_idx);
+    if (s_seq_idx < s_seq_n) {
+        int64_t due = (int64_t)s_seq[s_seq_idx].t_ms * 1000;
+        if (due - t > 0 && due - t <= SEQ_SPIN_US) {  // close: wait the last microseconds here, exact to a few us
+            t = seq_spin_until(due, spin_t0);
+            if (s_stop_req) return;
+            tl = now_us();
         }
-        fire_channel(c.ch, pulse_us_setting(), src, false);
+        s_seq_next_us = tl + (due > t ? due - t : 0);
+        if (due <= t) {
+            const Cue &c = s_seq[s_seq_idx++];
+            int32_t late = (int32_t)(t - due > INT32_MAX ? INT32_MAX : t - due);
+            int64_t at_f = s_seq_fleet ? s_seq_T_fus + t : 0;
+            CueLog &L = s_cuelog[s_cuelog_i];
+            L.idx = (uint16_t)s_seq_idx;
+            L.ch = c.ch;
+            L.sim = s_seq_sim;
+            L.fleet_us = at_f;
+            L.late_us = late;
+            L.gap_us = (int32_t)(gap > INT32_MAX ? INT32_MAX : gap);
+            s_cuelog_i = (s_cuelog_i + 1) % 16;
+            if (s_cuelog_n < 16) s_cuelog_n++;
+            portENTER_CRITICAL(&s_show_mux);
+            if (s_show_first_us == INT32_MIN) s_show_first_us = late;
+            int32_t al = late < 0 ? -late : late;
+            if (al > s_show_max_us) s_show_max_us = al;
+            portEXIT_CRITICAL(&s_show_mux);
+            if (L.sim) {  // bench simulation: only the record, nothing is driven
+                model_event("SIM cue %d J%d at %s %lld.%06lld s, late %ld us, gap %ld us", s_seq_idx, c.ch + 1, at_f ? "F" : "T+",
+                            (long long)((at_f ? at_f : t) / 1000000), (long long)((at_f ? at_f : t) % 1000000), (long)late,
+                            (long)L.gap_us);
+            } else {
+                char src[48];
+                int64_t late_ms = late / 1000;
+                if (late_ms > 100) {
+                    snprintf(src, sizeof(src), "cue %d, %lld ms late", s_seq_idx, (long long)late_ms);
+                } else {
+                    snprintf(src, sizeof(src), "cue %d", s_seq_idx);
+                }
+                fire_channel(c.ch, pulse_us_setting(), src, false);
+                if (at_f) model_event("cue %d J%d at F %lld.%06lld s, late %ld us", s_seq_idx, c.ch + 1, (long long)(at_f / 1000000),
+                                      (long long)(at_f % 1000000), (long)late);
+            }
+        }
     }
     if (s_seq_idx >= s_seq_n && s_seq_running) {
-        s_seq_running = false;
-        model_event("sequence complete (%d cues)", s_seq_n);
+        char m[48];
+        snprintf(m, sizeof(m), "sequence complete (%d cues)", s_seq_n);
+        seq_end(SHOW_DONE, m);
         if (s_state == ST_ARMED) disarm_internal("sequence complete", false);
+#if OFW_BENCH
+        if (s_sim_until_us) model_event("simulated arming ended (list done)");
+        sim_set(0);
+#endif
     }
 }
 #endif  // OFW_ARMING
@@ -1507,22 +1989,116 @@ void safety_stop(const char *who)
 {
     snprintf(s_stop_who, sizeof(s_stop_who), "%s", who ? who : "?");
     s_stop_req = true;
+    // A cue wait ends now (the safety task has the highest priority: it runs before this call returns, skips the cue and
+    // blocks in its queue wait again, so the caller's flood goes out next); handle_stop() runs at its next pass (<= 2 ms)
+    // or at once after safety_stop_kick().
+    if (s_in_cue_wait && s_safety_th) xTaskNotifyGive(s_safety_th);
+}
+
+// After the STOP flood went out (not before: a disarm waits for the rail, up to ~20 ms): wake the safety task out of its
+// 1-tick queue wait, so it handles the STOP at once. An empty line only wakes it (handle_stop() runs first, empties the
+// queue). Any task but the safety task itself.
+void safety_stop_kick(void)
+{
+    if (!s_stop_req || !s_cmdq || !s_safety_th || xTaskGetCurrentTaskHandle() == s_safety_th) return;
+    Cmd w = {};
+    w.gen = s_stop_gen;
+    xQueueSendToFront(s_cmdq, &w, 0);
 }
 
 void safety_net_ready(void) { s_net_ready = true; }
 
+uint8_t safety_live_flags(void)
+{
+    uint8_t f = 0;
+    if (s_state == ST_ARMED) f |= LIVE_ARMED;
+    if (s_arming) f |= LIVE_ARMING;
+#if OFW_ARMING
+    if (s_arm_pending) f |= LIVE_PENDING;
+    if (s_seq_running) f |= LIVE_SEQ_RUN;
+#endif
+    if (s_seq_upl_n > 0 && !s_seq_ended) f |= LIVE_SEQ_LOADED;
+    return f;
+}
+
+void safety_remote_press(int64_t press_local_us)
+{
+    portENTER_CRITICAL(&s_press_mux);
+    s_remote_press_us = press_local_us ? press_local_us : 1;
+    portEXIT_CRITICAL(&s_press_mux);
+}
+
+int64_t safety_stop_done_us(void) { return s_stop_done_us; }
+
+void safety_show_info(uint8_t *st, int32_t *first_us, int32_t *max_us, uint32_t *t_ms)
+{
+    portENTER_CRITICAL(&s_show_mux);
+    *st = s_show_st;
+    *first_us = s_show_first_us;
+    *max_us = s_show_max_us;
+    *t_ms = s_show_T_ms;
+    portEXIT_CRITICAL(&s_show_mux);
+}
+
+bool safety_cmd_result(uint32_t tag, char *msg, size_t n)
+{
+    bool ok = false;
+    portENTER_CRITICAL(&s_res_mux);
+    for (auto &r : s_res)
+        if (tag && r.tag == tag) {
+            snprintf(msg, n, "%s", r.msg);
+            ok = true;
+        }
+    portEXIT_CRITICAL(&s_res_mux);
+    return ok;
+}
+
+static void cmd_result(uint32_t tag, uint32_t ev0, const char *dropped)
+{
+    if (!tag) return;
+    CmdRes r = {};
+    r.tag = tag;
+    if (dropped) {
+        snprintf(r.msg, sizeof(r.msg), "%s", dropped);
+    } else {
+        // the events logged while the command ran (oldest first, at most 3)
+        Event ev[3];
+        uint32_t k = s_ev_total - ev0;
+        int n = model_events(ev, k > 3 ? 3 : (int)k);
+        size_t o = 0;
+        for (int i = n - 1; i >= 0 && o < sizeof(r.msg) - 1; --i)
+            o += snprintf(r.msg + o, sizeof(r.msg) - o, "%s%s", o ? " | " : "", ev[i].msg);
+        if (!n) snprintf(r.msg, sizeof(r.msg), "done");
+    }
+    portENTER_CRITICAL(&s_res_mux);
+    s_res[s_res_i] = r;
+    s_res_i = (s_res_i + 1) % 4;
+    portEXIT_CRITICAL(&s_res_mux);
+}
+
+uint8_t safety_state_now(void) { return (uint8_t)s_state; }
+bool safety_live_now(void) { return s_state == ST_ARMED || s_arming; }
+
+void safety_request_reboot(uint32_t delay_ms, const char *why)
+{
+    s_reboot_why = why ? why : "";
+    int64_t at = now_us() + (int64_t)delay_ms * 1000;
+    s_reboot_at_us = at ? at : 1;
+}
+
 // Another task wants to write NVS (flash writes stall the CPU): only while disarmed and not arming.
 bool safety_nvs_begin(void)
 {
-    s_nvs_busy = true;
-    if (s_state == ST_ARMED || s_arming) {
-        s_nvs_busy = false;
+    s_nvs_busy.fetch_add(1);
+    // (a bench-simulated arming counts as armed: its timing test must see the same CPU as a real show)
+    if (s_state == ST_ARMED || s_arming || sim_on_any_task()) {
+        s_nvs_busy.fetch_sub(1);
         return false;
     }
     return true;
 }
 
-void safety_nvs_end(void) { s_nvs_busy = false; }
+void safety_nvs_end(void) { s_nvs_busy.fetch_sub(1); }
 
 bool safety_seq_upload(const Cue *cues, int n, char *err, int errlen)
 {
@@ -1547,6 +2123,7 @@ bool safety_seq_upload(const Cue *cues, int n, char *err, int errlen)
     }
     memcpy(s_seq_upl, cues, sizeof(Cue) * n);
     s_seq_upl_n = n;
+    s_seq_ended = false;
     xSemaphoreGive(s_seq_mtx);
     model_event("cue list loaded: %d cue(s)", n);
     return true;
@@ -1561,6 +2138,22 @@ bool safety_seq_upload(const Cue *cues, int n, char *err, int errlen)
 // =============================================================================================
 // Boot (6/boot 4-6)
 // =============================================================================================
+static RTC_NOINIT_ATTR uint32_t s_rr_hist[2];  // magic, reset reason of the last boot
+
+static const char *rr_name(unsigned rr)
+{
+    switch (rr) {
+        case 0x01: return "power-on / brown-out";
+        case 0x03: return "software";
+        case 0x09: return "RTC watchdog, core";
+        case 0x0F: return "brown-out";
+        case 0x10: return "RTC watchdog, whole chip";
+        case 0x15: return "USB serial (host)";
+        case 0x16: return "USB JTAG";
+        default: return "other";
+    }
+}
+
 void safety_boot(void)
 {
     // hw_early_pin_init() already ran from a constructor (boot steps 1-2).
@@ -1576,6 +2169,20 @@ void safety_boot(void)
     }
     olog("\nOpenFireworks v2 r3 firing node -- firmware %s, %s build\n", OFW_FW_VERSION,
          OFW_BENCH ? "BENCH" : (OFW_SHOW ? "SHOW" : "bring-up (no arming code)"));
+    {
+        // Reset reason of this boot and of the boot before (RTC no-init memory survives every reset except
+        // power loss): opening the USB port resets the chip (0x15), which would hide e.g. a watchdog reset.
+        unsigned rr = (unsigned)esp_rom_get_reset_reason(0);
+        bool have_prev = s_rr_hist[0] == 0x52524831u;
+        unsigned prev = have_prev ? s_rr_hist[1] : 0;
+        s_rr_hist[0] = 0x52524831u;
+        s_rr_hist[1] = rr;
+        if (have_prev) {
+            olog("boot: reset reason 0x%02x (%s); boot before: 0x%02x (%s)\n", rr, rr_name(rr), prev, rr_name(prev));
+        } else {
+            olog("boot: reset reason 0x%02x (%s)\n", rr, rr_name(rr));
+        }
+    }
     bool ok = true;
 
     // 4. shift IDLE, latch, shift IDLE again and compare the readback
@@ -1662,9 +2269,15 @@ static void cmd_help(void)
          "  status | info | events | adc [n] | scan | selftest | t0 | chain | batt\n"
          "  mux <0-23|park>      select a channel on the continuity mux (stays there for a meter)\n"
          "  led test|off|status  LED check (current-capped)\n"
+         "  ledmon <s>           log every head LED change (pattern + colour, fleet time) for s seconds\n"
+         "  identify             all LEDs of this node blink white for 10 s (also the module LED)\n"
+         "  lednum               blink the node number on head 1 again (as at power-up)\n"
          "  bench ledstep [period_ms] [cycles]   U11 load step 0 -> ~0.28 A via the LEDs\n"
-         "  wifi                 print the hidden AP name/password and the URL (show builds)\n"
-         "  resetpw | birthtime <epoch_ms> | name <text>\n"
+         "  wifi                 WiFi mode (setup / fleet AP), SSID, password, URL (show builds)\n"
+         "  resetpw              new random admin password, printed once (also in FAULT)\n"
+         "  factoryreset YES     erase password, fleet identity, WiFi credentials, settings; reboot to setup\n"
+         "  ota                  firmware slot, state (rollback), version, build hash\n"
+         "  birthtime <epoch_ms> | name <text>\n"
          "  reboot               safe outputs, then full system reset via the RTC watchdog\n");
 #if OFW_ARMING
     olog("  arm YES              pre-arm checks + arming (USB needs no BOOT press)\n"
@@ -1673,11 +2286,14 @@ static void cmd_help(void)
          "  override <ch> on|off allow firing a channel without plug/continuity or refire (disarmed)\n"
          "  pulse <ms>           default pulse length (2..15, clamped to 8 below 5 V rest)\n"
          "  armbutton on|off     web arming needs a BOOT press on the node (default on)\n"
-         "  seq show | seq start | seq clear\n");
+         "  seq show | seq start | seq clear | seq log\n"
+         "  seq start @<fleet ms> start the loaded list at that fleet time (what the fleet Start sends)\n");
 #endif
 #if OFW_BENCH
     olog("  bench armedge <n> [hold_ms]      arm/disarm cycles for the Vgs scope test\n"
-         "  bench jack <ch> <n> [ms] YES     n x pulse into a SHORTED plug on <ch> (others empty)\n");
+         "  bench jack <ch> <n> [ms] YES     n x pulse into a SHORTED plug on <ch> (others empty)\n"
+         "  bench wdtstall YES               stall the safety task (disarmed): RTC watchdog reset test\n"
+         "  bench simarm <s>                 SIMULATED arming for s s (0 = off): a list runs, cues only logged\n");
 #endif
 }
 
@@ -1816,7 +2432,11 @@ static void handle_command(char *line)
                             !strcmp(c, "info") || !strcmp(c, "events") || !strcmp(c, "stop") ||
                             !strcmp(c, "disarm") || !strcmp(c, "fire") || !strcmp(c, "seq") ||
                             (!strcmp(c, "adc") && argc < 2))) {
-        olog("\"%s\" refused while %s (stop/disarm first)\n", c, seq ? "a sequence runs" : "armed");
+        if (web) {
+            model_event("web \"%s\" refused while %s", c, seq ? "a sequence runs" : "armed");
+        } else {
+            olog("\"%s\" refused while %s (stop/disarm first)\n", c, seq ? "a sequence runs" : "armed");
+        }
         return;
     }
     s_busy = true;
@@ -1836,19 +2456,70 @@ static void handle_command(char *line)
         handle_stop();
     } else if (!strcmp(c, "reboot") && !web) {
         olog("rebooting (RTC watchdog system reset)\n");
+        stacks_sample();
         wait_ms(100);
         hw_safe_reboot();
     } else if (!strcmp(c, "wifi") && !web) {
         net_print_credentials();
-    } else if (s_state == ST_FAULT && strcmp(c, "batt") != 0) {
-        olog("FAULT latched (%s): only status/info/events/adc/batt/reboot\n", s_fault);
-        // ---- settings (never while armed: NVS writes stall the CPU) ----
+    } else if (!strcmp(c, "ota") && !web) {
+        ota_print_status();
+        // ---- access recovery: not firing actions, so also allowed in FAULT (never while armed) ----
     } else if (!strcmp(c, "resetpw") && !web) {
         if (armed) {
             olog("not while armed\n");
-        } else {
-            id_pw_reset_random();
+        } else if (!id_configured()) {
+            olog("not set up yet: join the WiFi %s with a phone and choose the password there\n", id_ap_ssid());
+        } else if (id_pw_reset_random()) {
+            net_revoke_sessions();
+            model_event("admin password reset over USB (all web sessions ended)");
         }
+    } else if (!strcmp(c, "factoryreset") && !web) {
+        if (armed) {
+            olog("not while armed\n");
+        } else if (argc < 2 || strcmp(argv[1], "YES")) {
+            olog("factoryreset YES: erases the admin password, fleet identity, WiFi/hotspot credentials and "
+                 "settings (keeps the birth serial and the TLS certificate), then reboots into setup mode\n");
+        } else {
+            factory_reset_now("USB");
+        }
+#if OFW_BENCH
+    } else if (!strcmp(c, "bench") && argc > 2 && !strcmp(argv[1], "wdtstall") && !strcmp(argv[2], "YES") && !web) {
+        // Watchdog test (also in FAULT; armed it is refused above): stall the safety task so the RTC
+        // watchdog trips. The armed 60 ms stage uses the identical code path (hw_wdt_set_timeout, RESET_RTC).
+        olog("bench wdtstall: safety task stops feeding the RTC watchdog (%lu ms) -- the chip must reset and boot "
+             "cleanly (boot log: reset reason 0x10)\n",
+             (unsigned long)hw_wdt_timeout_ms());
+        int64_t t_end = now_us() + 10000000LL;
+        while (now_us() < t_end) {  // no supervise(), no feed; yield so the log reaches USB
+            vTaskDelay(1);
+        }
+        olog("bench wdtstall: FAILED -- no watchdog reset within 10 s\n");
+    } else if (!strcmp(c, "bench") && argc > 2 && !strcmp(argv[1], "simarm")) {
+        // bench build only (see s_sim_until_us): also as a fleet command, also in FAULT; never while armed (refused
+        // above), arming or waiting for BOOT
+        int sec = atoi(argv[2]);
+        if (s_arming || s_arm_pending || s_state == ST_ARMED || s_seq_running) {
+            model_event("simulated arming refused: arming / armed / a sequence runs");
+        } else if (sec <= 0) {
+            sim_set(0);
+            model_event("simulated arming off");
+        } else {
+            if (sec > 600) sec = 600;
+            sim_set(now_us() + (int64_t)sec * 1000000);
+            model_event("SIMULATED arming for %d s (bench: cues only logged)", sec);
+        }
+#endif
+    } else if (s_state == ST_FAULT && strcmp(c, "batt") != 0 && strcmp(c, "name") != 0 &&
+               !(!strcmp(c, "seq") && argc > 1 && (strcmp(argv[1], "start") != 0 || sim_on()))) {
+        // (name and seq clear/show/log are harmless in FAULT: a loaded cue list must be clearable, it holds the
+        // fleet live lock; seq start only under the bench build's simulated arming, which drives nothing)
+        if (!strcmp(c, "seq") && argc > 2 && !strcmp(argv[1], "start")) show_set(SHOW_REFUSED);  // fleet start: "not started"
+        if (web) {
+            model_event("web \"%s\" refused: FAULT latched", c);
+        } else {
+            olog("FAULT latched (%s): only status/info/events/adc/batt/reboot/wifi/resetpw/factoryreset\n", s_fault);
+        }
+        // ---- settings (never while armed: NVS writes stall the CPU) ----
     } else if (!strcmp(c, "birthtime") && argc > 1) {
         bool ok = !armed && id_set_birth_time(strtoull(argv[1], nullptr, 10));
         model_event("birth time %s", ok ? "set" : "refused (already known, zero, or armed)");
@@ -1861,6 +2532,9 @@ static void handle_command(char *line)
         }
     } else if (!strcmp(c, "batt")) {
         battery_check(true);
+        if (web)
+            model_event("battery test: rest %.2f V, loaded %.2f V, predicted %.2f A (%s)", s_bt.rest_v, s_bt.load_v,
+                        s_bt.i_pred_a, s_bt.ok == TR_PASS ? "ok" : "not ok");
         publish();
     } else if (!strcmp(c, "led")) {
         cmd_led(argc > 1 ? argv[1] : "status");
@@ -1868,9 +2542,14 @@ static void handle_command(char *line)
     } else if (!strcmp(c, "scan") || !strcmp(c, "selftest") || !strcmp(c, "t0") || !strcmp(c, "chain") ||
                !strcmp(c, "mux") || (!strcmp(c, "bench") && argc > 1 && !strcmp(argv[1], "ledstep"))) {
         if (s_state != ST_SAFE) {
-            olog("refused: state %s\n", STATE_NAME[s_state]);
+            if (web) {
+                model_event("web \"%s\" refused: state %s", c, STATE_NAME[s_state]);
+            } else {
+                olog("refused: state %s\n", STATE_NAME[s_state]);
+            }
         } else if (!strcmp(c, "scan")) {
             scan_channels(true);
+            bb_cont_now(0);
         } else if (!strcmp(c, "selftest")) {
             power_up_selftest();
         } else if (!strcmp(c, "t0")) {
@@ -1895,6 +2574,8 @@ static void handle_command(char *line)
     } else if (!strcmp(c, "arm")) {
         if (!web && (argc < 2 || strcmp(argv[1], "YES"))) {
             olog("type \"arm YES\"\n");
+        } else if (s_seq_running || s_sim_on_flag()) {
+            model_event("arm refused: a cue list runs / simulated arming is on (stop it first)");
         } else {
             request_arm(web);
         }
@@ -1939,26 +2620,89 @@ static void handle_command(char *line)
         }
     } else if (!strcmp(c, "seq") && argc > 1) {
         if (!strcmp(argv[1], "start")) {
-            if (s_state != ST_ARMED || s_seq_running) {
-                model_event("sequence refused: %s", s_seq_running ? "already running" : "not armed");
+            // "seq start" = now; "seq start @<fleet ms>" = fleet-synchronous start at that fleet time (the master
+            // picks it, FLEET_DESIGN 12f): refused unless synced and the time is 20 ms .. 10 s ahead.
+            long long T_ms = -1;
+            if (argc > 2) {
+                char *e = nullptr;
+                T_ms = argv[2][0] == '@' ? strtoll(argv[2] + 1, &e, 10) : -1;
+                if (T_ms < 0 || T_ms > (1LL << 40) || !e || *e || !isdigit((unsigned char)argv[2][1])) T_ms = -2;
+            }
+            bool sim = sim_on();
+            if (T_ms == -2) {
+                model_event("sequence refused: bad start time");
+            } else if ((s_state != ST_ARMED && !sim) || s_seq_running || (sim && (s_arm_pending || s_arming))) {
+                model_event("%s refused: %s", T_ms >= 0 ? "show start" : "sequence", s_seq_running ? "already running" : "not armed");
+                if (T_ms >= 0 && !s_seq_running) show_set(SHOW_REFUSED);
             } else if (xSemaphoreTake(s_seq_mtx, pdMS_TO_TICKS(20)) == pdTRUE) {
                 memcpy(s_seq, s_seq_upl, sizeof(Cue) * s_seq_upl_n);
                 s_seq_n = s_seq_upl_n;
                 xSemaphoreGive(s_seq_mtx);
-                int64_t left_ms = (int64_t)ARM_TIMEOUT_MS - (now_us() - s_armed_at_us) / 1000;
+                int64_t left_ms = sim ? sim_left_ms() : (int64_t)ARM_TIMEOUT_MS - (now_us() - s_armed_at_us) / 1000;
+                int64_t fnow = 0, lead_us = 0;
+                bool fsy = false;
+                if (T_ms >= 0) {
+                    fsy = mesh_fleet_us(&fnow);
+                    lead_us = (int64_t)T_ms * 1000 - fnow;
+                }
+                const char *what = T_ms >= 0 ? "show start" : "sequence";
+                bool ok = false;
                 if (s_seq_n == 0) {
-                    model_event("sequence refused: no cues loaded");
-                } else if ((int64_t)s_seq[s_seq_n - 1].t_ms + 5000 > left_ms) {
-                    model_event("sequence refused: last cue at %.0f s, arm time left %.0f s (re-arm first)",
+                    model_event("%s refused: no cues loaded", what);
+                    if (T_ms >= 0) show_set(SHOW_NOLIST);  // (not an error for a node without cues in this show)
+                } else if (T_ms >= 0 && !fsy) {
+                    model_event("show start refused: not synced to the fleet clock");
+                } else if (T_ms >= 0 && lead_us < 20000) {
+                    model_event("show start refused: start time passed (%lld ms late)", (long long)(-lead_us / 1000));
+                } else if (T_ms >= 0 && lead_us > 10000000) {
+                    model_event("show start refused: start time %lld ms ahead (> 10 s)", (long long)(lead_us / 1000));
+                } else if ((int64_t)s_seq[s_seq_n - 1].t_ms + 5000 + lead_us / 1000 > left_ms) {
+                    model_event("%s refused: last cue at %.0f s, arm time left %.0f s (re-arm first)", what,
                                 s_seq[s_seq_n - 1].t_ms / 1000.0, left_ms / 1000.0);
+                } else {
+                    ok = true;
+                }
+                if (!ok) {
+                    if (T_ms >= 0 && s_seq_n) show_set(SHOW_REFUSED);
                     s_seq_n = 0;
                 } else {
                     s_seq_idx = 0;
-                    s_seq_t0 = now_us();
+                    s_seq_fleet = T_ms >= 0;
+                    s_seq_T_fus = (int64_t)T_ms * 1000;
+                    s_seq_started = false;
+                    s_seq_sim = sim;
+                    s_seq_t0 = now_us() + lead_us;
+                    s_seq_next_us = 0;
+                    portENTER_CRITICAL(&s_show_mux);
+                    s_show_first_us = INT32_MIN;
+                    s_show_max_us = 0;
+                    s_show_T_ms = T_ms >= 0 ? (uint32_t)T_ms : 0;
+                    portEXIT_CRITICAL(&s_show_mux);
+                    show_set(T_ms >= 0 ? SHOW_SCHEDULED : SHOW_RUNNING);
                     s_seq_running = true;
-                    model_event("sequence started (%d cues, %s)", s_seq_n, web ? "web" : "usb");
+                    if (T_ms >= 0) {
+                        model_event("show start at fleet %lld.%03lld s (in %lld ms, %d cues%s)", T_ms / 1000, T_ms % 1000,
+                                    (long long)(lead_us / 1000), s_seq_n, sim ? ", SIMULATED" : "");
+                    } else {
+                        model_event("sequence started (%d cues, %s%s)", s_seq_n, web ? "web" : "usb", sim ? ", SIMULATED" : "");
+                    }
                 }
             }
+        } else if (!strcmp(argv[1], "log")) {
+            for (int i = 0; i < s_cuelog_n; ++i) {
+                const CueLog &L = s_cuelog[(s_cuelog_i - s_cuelog_n + i + 16) % 16];
+                olog("  cue %u J%u%s at %s %lld.%06lld s, late %ld us (task gap before it %ld us)\n", L.idx, L.ch + 1,
+                     L.sim ? " (sim)" : "", L.fleet_us ? "fleet" : "local", (long long)(L.fleet_us / 1000000),
+                     (long long)(L.fleet_us % 1000000), (long)L.late_us, (long)L.gap_us);
+            }
+            if (!s_cuelog_n) olog("  no cue executed since boot\n");
+            olog("  longest temperature sensor read %ld us\n", (long)s_temp_read_max_us);
+            olog("  cue wait: %s, %lu sleeps, timer wake late max %ld us, busy part max %ld us, cues late by a wake %lu\n",
+                 s_wake_tmr ? "sleep + busy" : "busy only (no timer)", (unsigned long)s_wait_sleeps, (long)s_wait_wake_late_max,
+                 (long)s_wait_busy_max, (unsigned long)s_wait_late_cues);
+            olog("  loop while a list ran: %lu passes, %lu > 1.5 ms; longest queue wait %ld us, command %ld us, supervise %ld us, "
+                 "seq + rest %ld us\n", (unsigned long)s_prof_n, (unsigned long)s_prof_slow, (long)s_prof_max[0], (long)s_prof_max[1],
+                 (long)s_prof_max[2], (long)s_prof_max[3]);
         } else if (!strcmp(argv[1], "clear") && !s_seq_running && !armed) {
             if (xSemaphoreTake(s_seq_mtx, pdMS_TO_TICKS(20)) == pdTRUE) {
                 s_seq_upl_n = 0;
@@ -2011,7 +2755,11 @@ static void handle_command(char *line)
         }
 #endif
     } else {
-        olog("unknown or not allowed%s: \"%s\" (help)\n", web ? " from the web" : "", c);
+        if (web) {
+            model_event("web \"%s\": unknown or not allowed", c);
+        } else {
+            olog("unknown or not allowed: \"%s\" (help)\n", c);
+        }
     }
     s_busy = false;
     publish();
@@ -2020,6 +2768,45 @@ static void handle_command(char *line)
 // =============================================================================================
 // Task
 // =============================================================================================
+// Factory reset (USB "factoryreset YES" or BOOT 10 s): wipe the fleet identity, admin hash, AP/hotspot
+// credentials and settings (birth serial + TLS certificate stay), then reboot into setup mode.
+static void factory_reset_now(const char *who)
+{
+    model_event("FACTORY RESET (%s): admin password, fleet identity, WiFi credentials and settings erased; "
+                "rebooting into setup mode",
+                who);
+    olog("FACTORY RESET (%s): rebooting into setup mode (open WiFi %s-setup)\n", who, id_node_name());
+    id_factory_reset();
+    if (s_leds_ok) {
+        leds_set_all(rgb(LV, LV, LV));
+        leds_show();
+    }
+    stacks_sample();
+    wait_ms(300);  // the log reaches the USB host
+    hw_safe_reboot();
+}
+
+// Top level of the safety task (no test or command running): due reboot / factory reset.
+static void reboot_step(void)
+{
+    bool live = s_state == ST_ARMED || s_arming;
+    if (s_fr_due && !live) factory_reset_now("BOOT button");
+    int64_t at = s_reboot_at_us;
+    if (!at || now_us() < at) return;
+    if (live) {
+        if (!s_reboot_wait_logged) model_event("reboot (%s) waits until disarmed", s_reboot_why);
+        s_reboot_wait_logged = true;
+        return;
+    }
+    olog("rebooting (%s)\n", s_reboot_why);
+    stacks_sample();  // (12i) the marks of this boot into the record that outlives the reset
+#if OFW_SHOW
+    wm_planned_restart();  // phase 6b: the fleet restarts together on its channel (no boot scan)
+#endif
+    wait_ms(100);
+    hw_safe_reboot();
+}
+
 static void safety_task(void *arg)
 {
     (void)arg;
@@ -2034,23 +2821,43 @@ static void safety_task(void *arg)
 #endif
     for (;;) {
         Cmd c;
-        if (xQueueReceive(s_cmdq, &c, pdMS_TO_TICKS(1)) == pdTRUE) {
+        [[maybe_unused]] int64_t p0 = now_us();
+        bool got = xQueueReceive(s_cmdq, &c, pdMS_TO_TICKS(1)) == pdTRUE;
+        [[maybe_unused]] int64_t p1 = now_us();
+        if (got) {
             handle_stop();  // a STOP raised before this command was taken wins (review 3 #C)
             c.line[sizeof(c.line) - 1] = 0;
+            if (!c.line[0]) continue;  // the STOP wake-up (safety_stop): nothing to run
             const char *k = !strncmp(c.line, "@web ", 5) ? c.line + 5 : c.line;
             bool critical = !strncmp(k, "arm", 3) || !strncmp(k, "fire", 4) || !strncmp(k, "seq start", 9);
             if (c.gen != s_stop_gen || (critical && now_us() - c.t_us > 2000000)) {
                 model_event("dropped stale command \"%s\" (queued before a STOP or > 2 s old)", k);
+                cmd_result(c.tag, 0, "dropped: queued before a STOP or > 2 s old");
             } else {
+                uint32_t ev0 = s_ev_total;
                 handle_command(c.line);
+                cmd_result(c.tag, ev0, nullptr);
             }
         }
+        [[maybe_unused]] int64_t p2 = now_us();
         supervise();
+        [[maybe_unused]] int64_t p3 = now_us();
 #if OFW_ARMING
         arm_pending_step();
         seq_step();
 #endif
         monitor_step();
+        reboot_step();
+#if OFW_ARMING
+        if (s_seq_running) {  // loop profile while a list runs (USB "seq log")
+            int64_t p4 = now_us();
+            int32_t d[4] = {(int32_t)(p1 - p0), (int32_t)(p2 - p1), (int32_t)(p3 - p2), (int32_t)(p4 - p3)};
+            for (int i = 0; i < 4; ++i)
+                if (d[i] > s_prof_max[i]) s_prof_max[i] = d[i];
+            if (p4 - p0 > 1500) s_prof_slow++;
+            s_prof_n++;
+        }
+#endif
     }
 }
 
@@ -2058,10 +2865,13 @@ void safety_start_task(void)
 {
     s_cmdq = xQueueCreate(6, sizeof(Cmd));
     // Highest priority: above the IDF WiFi task (23), so nothing preempts the pulse loop (review 1 #1).
-    xTaskCreate(safety_task, "safety", 8192, nullptr, configMAX_PRIORITIES - 1, nullptr);
+#if OFW_ARMING
+    wake_tmr_init();  // (the cue / pulse-gap wake timer exists in the arming builds only)
+#endif
+    xTaskCreate(safety_task, "safety", 8192, nullptr, configMAX_PRIORITIES - 1, &s_safety_th);
 }
 
-bool safety_post_command(const char *line)
+bool safety_post_command_tag(const char *line, uint32_t tag)
 {
     if (!s_cmdq) return false;
     Cmd c;
@@ -2069,5 +2879,8 @@ bool safety_post_command(const char *line)
     c.line[sizeof(c.line) - 1] = 0;
     c.gen = s_stop_gen;
     c.t_us = now_us();
+    c.tag = tag;
     return xQueueSend(s_cmdq, &c, 0) == pdTRUE;
 }
+
+bool safety_post_command(const char *line) { return safety_post_command_tag(line, 0); }

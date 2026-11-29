@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------------------------
 // bring-up (default): NO arming code, no network. FW_ARM is never driven high (the boot pulldown
 //                     test only enables the weak internal pull-up).
-// OFW_SHOW=1        : the show firmware: arming state machine, firing, cue sequences, hidden SoftAP
+// OFW_SHOW=1        : the show firmware: arming state machine, firing, cue sequences, SoftAP
 //                     with the HTTPS web UI, live channel monitor.
 // OFW_BENCH=1       : the show firmware plus the live-rail bench tests (arm-edge, jack endurance).
 #ifndef OFW_BENCH
@@ -48,6 +48,9 @@
 #define PIN_BOOT_BTN  9   // in        module BOOT button (NC on the board): local arm confirmation
 #define PIN_FW_ARM    20  // out       barrier 1: Q25 -> ARM_GATE low -> Q27 on -> VFIRE live
 #define PIN_SR_RB     21  // in        U4 QH' through 10k (chain readback). Leaves UART0 TX at boot.
+#define PIN_MODULE_LED 8  // out       blue LED on the C3 SuperMini module (active LOW). GPIO8 is NC on our board
+                          //           (tools/circuit/sheet_v2.py). Strapping pin: untouched until the mesh starts
+                          //           (after boot), then driven by the mesh task only, idle level HIGH (off).
 
 #define ADC_CH_MUX    0   // ADC1 channel numbers (= GPIO numbers on the C3)
 #define ADC_CH_VBAT   1

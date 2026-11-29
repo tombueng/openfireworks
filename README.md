@@ -67,7 +67,7 @@ slider).
 
 ### Node web UI
 
-<img src="firmware/openfireworks_node_v2/ui_armed_phone.png" alt="Node web UI on a phone: all 24 channels with their status, STOP bar at the bottom" width="300" align="right">
+<img src="firmware/openfireworks_node_v2/ui_fleet_phone.png" alt="Fleet web UI on a phone: one tile per node with state, LEDs, clock and link, STOP bar at the bottom" width="300" align="right">
 
 Every node serves its own HTTPS web UI (no cloud, no app): all 24 channels with plug detect, continuity and
 fire state, live supply voltages, self-test and battery-under-load results, arming, single-channel fire and

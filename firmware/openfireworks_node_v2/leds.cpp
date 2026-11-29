@@ -1,5 +1,6 @@
 // WS2812B output on RMT (10 MHz), GRB order, current-capped to <= 0.3 A (rule: U11 dissipation).
 #include <Arduino.h>
+#include <atomic>
 #include "leds.h"
 #include "board.h"
 
@@ -18,7 +19,8 @@ static bool s_ok = false;
 static Rgb s_logical[NLED_MAX];        // [0..1] heads, [2..25] channels 0..23
 static uint8_t s_tx[NLED_MAX * 3];     // bytes on the wire (only fitted LEDs), stable while in flight
 static size_t s_tx_len = 0;
-static rmt_symbol_word_t s_reset_sym;  // 300 us low = WS2812 latch gap
+static rmt_symbol_word_t s_reset_sym;
+static uint32_t s_sent_hash = 0;       // logical hash of the last frame sent  // 300 us low = WS2812 latch gap
 
 int leds_count(void) { return 2 + __builtin_popcount(LED_CH_POPULATED & 0xFFFFFFu); }
 
@@ -57,6 +59,27 @@ bool leds_init(void)
     leds_clear();
     return true;
 }
+
+uint32_t leds_logical_hash(void)
+{
+    uint32_t h = 2166136261u;  // FNV-1a
+    const uint8_t *p = (const uint8_t *)s_logical;
+    for (size_t i = 0; i < sizeof(s_logical); ++i) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+
+int leds_ch_lit(Rgb *first)
+{
+    int n = 0;
+    for (int i = 2; i < NLED_MAX; ++i)
+        if (s_logical[i].r | s_logical[i].g | s_logical[i].b) {
+            if (!n && first) *first = s_logical[i];
+            n++;
+        }
+    return n;
+}
+
+uint32_t leds_sent_hash(void) { return s_sent_hash; }
 
 void leds_clear(void) { memset(s_logical, 0, sizeof(s_logical)); }
 
@@ -127,6 +150,7 @@ bool leds_show(void)
     if (!s_ok) return false;
     if (!leds_wait_idle(10)) return false;  // never rewrite the buffer while it is on the wire
     build_tx();
+    s_sent_hash = leds_logical_hash();
     return queue_frame(false);
 }
 
@@ -155,3 +179,29 @@ void leds_release_data(void)
     REG_WRITE(GPIO_OUT_W1TC_REG, 1u << PIN_RGB);
     REG_WRITE(OUT_SEL_REG(PIN_RGB), s_sig | GPIO_FUNC0_OEN_SEL);
 }
+
+// ---- status LED scheme state (lock-free between the mesh, web, console and safety tasks) ----
+static std::atomic<uint32_t> s_mesh_word{0};
+static std::atomic<uint32_t> s_ident_until{0};  // millis() deadline, 0 = off
+static std::atomic<uint32_t> s_codes{0};
+static std::atomic<uint32_t> s_mon_until{0};
+
+void led_mesh_publish(uint32_t w) { s_mesh_word.store(w); }
+uint32_t led_mesh_word(void) { return s_mesh_word.load(); }
+void led_identify_start(uint32_t ms) { s_ident_until.store((millis() + ms) | 1u); }
+bool led_identify_active(void)
+{
+    uint32_t u = s_ident_until.load();
+    return u && (int32_t)(u - millis()) > 0;
+}
+void led_codes_publish(uint32_t packed) { s_codes.store(packed); }
+uint32_t led_codes_packed(void) { return s_codes.load(); }
+void led_monitor_start(uint32_t ms) { s_mon_until.store(ms ? (millis() + ms) | 1u : 0); }
+bool led_monitor_active(void)
+{
+    uint32_t u = s_mon_until.load();
+    return u && (int32_t)(u - millis()) > 0;
+}
+static std::atomic<bool> s_num_again{false};
+void led_number_restart(void) { s_num_again.store(true); }
+bool led_number_restart_take(void) { return s_num_again.exchange(false); }

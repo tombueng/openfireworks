@@ -27,14 +27,16 @@ Design (clamshell, parting plane at the jack barrel axis):
         corners.
   Outer edges rounded: vertical corners R4, lid top rim R3, base bottom edge R1. The two edges that
   meet at the parting line stay SHARP (owner, 2026-11-15): closed, the case reads as one block.
-  SNAPS + RELEASE/LIFT BUTTONS (4x, N/S walls, all 12.4 mm in from the W/E ends): each lid tongue (a
-  13.7 mm wide plate, 1.2 -> 0.8 mm taper, 45 deg root chamfers) carries two side hooks that sit under 30 deg
-  catches in the base wall (self-seating: the tongue spring pulls the lid down); its 45 deg end sits 0.05 mm
-  over the 45 deg wedge of a captive Ø6 push button (flush, printed in place on 2 break-away ribs).
-  Pressing all four pushes the tongues in until the hooks are free, then the same contact lifts the lid
-  0.5 mm; let go and the hooks rest on the wall above their catch, the lid stays up. Closing: push the lid
-  down. N/S walls 4.8 mm = inner stop 1.0 + travel 1.2 + flange 1.0 + web 1.6. Drawing + animation:
-  button_anim.py; solid check: review_buttons/interference.py.
+  SNAPS + PRESS FLAPS (4x, N/S walls, all 12.0 mm in from the W/E ends; redesign 2026-11-24 after the first full
+  print): each lid tongue (11 mm wide, 1.8 -> 1.3 mm taper, ~17 mm free, 45 deg root chamfers) carries a lug
+  on either side of its end (since 2026-11-28: 2.4 mm wide, 1.2 mm engagement -- catch face 3x the first one) that
+  sits under a 30 deg tooth (6 mm tall) in the pocket side wall. Behind the tongue a press
+  flap is cut out of the base wall, hinged at its top (it bends, nothing slides): a flush 9 x 6.8 mm finger pad looks
+  out through a window in a 0.8 mm dust lip, a 45 deg wedge on the flap sits 0.1 mm under the tongue's 45 deg end.
+  Pressing a flap pushes the tongue in until the lugs are free, then the same contact lifts that lid corner ~0.9 mm;
+  let go and the lugs rest on the teeth above their catch, the corner stays up -- the four flaps can be pressed one
+  after the other. Closing: push the lid down. The flap stops on a 45 deg floor; 2 break-away ties hold its lower
+  edge while it prints. Numbers: button_specs() / flap_kinematics(); solid check: check_latch.py.
   Outside the N wall: a shallow plug-overmold recess around the C3 USB-C (so a standard plug seats
   fully; USB-C programs the C3 -- respin 3 has no charger), and a finger recess around
   the 5MS1 slide-switch knob, which sticks out of the board edge through the wall.
@@ -124,8 +126,8 @@ JACK_END_E = max(bb3(j["ref"], "E")[1][0] for j in JACKS if j["side"] == "E")
 PART = JACK_AX_Z               # PARTING PLANE goes through the jack barrels
 
 # ---- walls / envelope ----
-WALL = 4.8                     # N/S walls (W/E are flush with the jack barrels): release button = inner stop 1.0
-                               # + travel 1.2 + flange 1.0 + web 1.6 (0.4 mm of the face stays guided)
+WALL = 5.0                     # N/S walls (W/E are flush with the jack barrels): tongue 1.8 + gap 1.1 + press flap 0.9
+                               # + lip gap 0.4 + dust lip 0.8 (was 4.8 with the round print-in-place buttons)
 WLAP = 1.5                     # shiplap: base keeps outer (WALL-WLAP), lid lip is the inner WLAP
 GAP = 0.4
 LEDGE = 1.6
@@ -201,60 +203,78 @@ WIN_PLUG_CLR = 0.15            # printed window plug: pocket minus this per side
 WIN_SPIGOT = 0.8               # plug spigot into the light tube (locates it; tube opening minus WIN_SPIGOT_CLR per side)
 WIN_SPIGOT_CLR = 0.15
 
-# ---- shiplap lip + snap tongue with release/lift button ----
-# Design adopted 2026-11-21 from the independent review (enclosure/review_buttons/REPORT.md section 3, sketch
-# enclosure/button_anim.py, which draws from these numbers). It replaces the first design, whose
-# hooks were 1.85 mm off their pockets, whose lid could not be inserted and whose button welded in place.
+# ---- shiplap lip + snap tongue + press flap (redesign 2026-11-24) ----
+# The first full print (2026-11-24) failed at the snaps: the Ø6 print-in-place push buttons were too small to press
+# and had welded in place, and the 0.6 mm hooks looked far too small to hold (owner). (That print also ran PLA with
+# a PETG profile -- 240-245 °C, bed 85/75, fan 15-30 % -- which explains the welding; the size complaint stands.)
+# Redesign, on the owner's lines ("a press tab hung in at the top, with a dust lip; tongues may be 2x thicker"):
+#  * the release is a PRESS FLAP cut out of the base wall, hinged at its top: it bends, nothing slides, so there is
+#    no print-in-place sliding fit left; a flush finger pad looks out through a window in an outer DUST LIP;
+#  * the lid tongue is ~1.7x thicker (2.0 -> 1.4 mm) and longer (free ~17 mm instead of 12.4) -- a thicker tongue
+#    must also be longer, otherwise it gets stiff to press and brittle (bending strain grows with thickness);
+#  * its catches are 1.0 mm LUGS on the tongue's SIDES under TEETH in the pocket side walls instead of hooks behind
+#    it, so the flap sits directly behind the tongue and the N/S walls stay 4.8 mm;
+#  * unchanged principle: the flap's 45 deg wedge pushes the tongue's 45 deg end in until the lugs are free, then
+#    lifts that corner of the lid, so the four flaps can be pressed one after the other; closing = push the lid down.
 LAP_LO = 0.6                   # lip bottom z (just above the board)
 LAP_CLR = 0.2                  # lip vs the base recess: outer face, ends and bottom (FDM fit)
-SLIT_W = 0.8                   # relief slits either side of the tongue
+SLIT_W = 0.8                   # relief slits either side of the tongue (lid)
 TONGUE_BACK = 0.8              # slot behind the tongue (inside the lid wall, 45 deg roof) so it can flex
-BTN_FROM_END = 12.4            # all four buttons the same distance in from the case's W/E ends (owner: same
-                               # place at every corner); at NE the tongue slot must keep 0.8 mm of wall to the
-                               # USB-C plug recess
+BTN_FROM_END = 11.3            # all four latches the same distance in from the case's W/E ends (owner: same
+                               # place at every corner); at NE the latch must keep 0.8 mm of wall to the USB-C recess
+                               # and its tongue must swing clear of the C3 module (x <= 84.0 under the board);
+                               # 11.3 since the 2.4 mm lugs (2026-11-28): the NE pocket just fits between the two
 SNAP_N = [OX0 + BTN_FROM_END, OX1 - BTN_FROM_END]
 SNAP_S = list(SNAP_N)
-SNAP_W_HALF = 7.25             # slit centres: the tongue is a 13.7 mm wide plate (stiff sideways, robust)
-T_HALF = SNAP_W_HALF - SLIT_W / 2
-# the shiplap runs out past the tongue pockets (the first design kept a solid base "tooth" there)
-LAP_X0 = min(5.0, SNAP_N[0] - SNAP_W_HALF - LAP_CLR - 0.3)
+T_HALF = 5.5                   # tongue 11.0 mm wide
+SNAP_W_HALF = T_HALF + SLIT_W / 2   # slit centres (lid)
+POCKET_C = 0.25                # tongue vs its pocket sides (base)
+LUG_X = 2.4                    # the side lugs stick out this far past the tongue edges (2x the 1.2 of 2026-11-24:
+                               # the owner found the catches far too small to take real loads, 2026-11-28)
+LUG_IN = 0.3                   # ... and reach this far in under the tongue edge (fused to it). They cannot hang down
+                               # below the tongue end: the press flap and its wedge swing in there
+LUG_HALF = T_HALF + LUG_X + 0.35    # lug channels in the base: outer side, from the latch centre
+# the shiplap runs out past the latch pockets
+LAP_X0 = min(5.0, SNAP_N[0] - LUG_HALF - LAP_CLR - 0.3)
 LAP_X1 = BX0 + BX1 - LAP_X0
 # Everything below in the N-wall frame: u = y - IY1 (outward from the inner wall face), z as usual; the S wall
 # is the mirror y -> IY0 + IY1 - y.
-U_T = WLAP                     # tongue outer face
-U_S = WLAP + LAP_CLR           # base wall face at the snap = the catch edge the hooks pass
+T_ROOT, T_TIP = 1.8, 1.3       # tapered tongue (was 1.2 -> 0.8); 2.0 -> 1.4 needed ~29 N on the pad
+U_T = T_ROOT                   # tongue outer face: its inner face is flush with the wall at the root
+U_S = U_T + LAP_CLR            # base pocket face behind the tongue
 Z_ROOT = Z_lid_in - 1.7        # tongue root; 45 deg root chamfers above it (no sharp notch)
 ROOT_CH = 0.8
-T_ROOT, T_TIP = 1.2, 0.8       # tapered tongue (root strain halved against a constant 1.1 mm plate)
-BTN_ZC = -9.2                  # button centre: low = long lever (soft, durable tongue), below the USB-C recess
-BTN_D = 6.0                    # round push face: flush, sharp edge
-FACE_CLR = 0.3                 # radial gap face <-> web hole: printable print-in-place gap
-# wall budget (outward): inner stop | button travel | flange | web
-STOP_T, BTN_TRAVEL, FLANGE_T, WEB = 1.0, 1.2, 1.0, 1.6
-U_FO = WALL - WEB              # flange outer face, resting on the web (button flush)
-U_FI = U_FO - FLANGE_T         # flange inner face
-U_STOP = U_FI - BTN_TRAVEL     # inner stop face
-U_TIP = 0.4                    # wedge tip at rest
-FLANGE_XH = 3.4                # flange half width
-FLANGE_BELOW = 0.8             # the flange reaches this far below the face hole: captive
-KEEL = 0.5                     # 45 deg keel under the flange (no flat bridged underside)
-WEDGE_XH = 3.0
-PIPX = 0.3                     # print-in-place gaps: sides (chamber vs flange)
-PIPZ = 0.4                     # ... vertical (2 layers)
-PIP_Y = 0.4                    # ... the button is printed this far inward of its outer stop
-RIB_W, RIB_L, RIB_H = 0.5, 1.0, 0.6   # 2 break-away ribs under the keel (real, 2-perimeter-wide, shear on 1st press)
-RIB_DX = 2.0
-C0 = 0.05                      # wedge <-> tongue chamfer at rest: no preload (nothing creeps), no lid lifting
-E_ENG = 0.6                    # hook engagement under the catch
-CATCH_DEG = 30.0               # hook top and catch sloped: the tongue spring pulls the lid DOWN (self-seating)
-HOOK_PRE = 0.0                 # extra hook interference (coupon-tunable: + = tighter seat)
-HOOK_LEAD = 1.3                # 45 deg lead-in under the hook: closing = push the lid down
-HOOK_X0, HOOK_X1 = 4.7, T_HALF # side hooks |x| from the button centre
-POCKET_X0, POCKET_X1 = 4.5, T_HALF + 0.3   # their pockets (0.8 mm wall to the button chamber)
-POCKET_U = U_S + E_ENG + 0.35  # pocket depth (outward)
-BTN_LIFT = 0.5                 # wedge lift after unlatching: the hooks then rest on the wall above the catch
-E_PETG = 2000.0                # MPa, for the force estimates
-MU = 0.25                      # PETG on PETG friction, for the force estimates
+BTN_ZC = -14.5                 # wedge contact on the tongue end (low = long tongue: soft, low strain)
+E_ENG = 1.2                    # lug engagement under its tooth (was 0.6, then 0.9; 1.2 is the most the flap hinge (1.7 %) and
+                               # the tongue (2 %) take with the longer stroke -- 2.7 = 3x would strain the tongue
+                               # ~4 % and swing it into the board, so the lugs grew in height and width instead)
+CATCH_DEG = 30.0               # lug top + tooth underside sloped: pulling the lid off takes ~3.5x the tongue force
+HOOK_PRE = 0.0                 # extra lug interference (coupon-tunable: + = tighter seat)
+LUG_ZT = BTN_ZC + 1.6          # lug top at the tongue's outer face
+LUG_FLAT = 0.6                 # vertical outer face of the lug below its top, then the 45 deg lead-in (the lug ends
+                               # at the tongue end; catch face 2.15 x 1.2 mm = 3x the 0.95 x 0.9 mm of 2026-11-24)
+LUG_U0 = U_T - E_ENG - 0.3     # lug inner face (inside the tongue's thickness)
+TOOTH_H = 6.0                  # tooth height above its catch edge (45 deg lead-in chamfer on top; 3x the 2.0 mm)
+C0 = 0.1                       # wedge <-> tongue chamfer at rest: no preload, no lid lifting
+U_TIP, TIP_H = 0.4, 0.5        # wedge tip at rest, its blunt height
+WEDGE_XH = 4.0                 # wedge half width
+# the press flap (part of the base wall), outward from the tongue: gap | flap | lip gap | dust lip
+FLAP_GAP = 1.1                 # tongue outer face -> flap inner face at rest (the flap bends on a straight line,
+                               # the tongue on a curve: flap_kinematics() checks they stay apart over the stroke)
+FLAP_T = 0.9                   # 2 print lines
+LIP_GAP = 0.4                  # flap outer face -> dust lip
+U_FI = U_T + FLAP_GAP          # flap inner face
+U_FO = U_FI + FLAP_T           # flap outer face
+U_LIP = U_FO + LIP_GAP         # dust lip inner face; the lip is U_LIP .. WALL
+FLAP_XH = T_HALF - 0.3         # flap half width: stays clear of the teeth while it swings in
+FLAP_SLOT = 0.5                # slot around the flap (sides, bottom)
+Z_HINGE = 0.5                  # top of the free flap: it bends below this
+PAD_CLR = 0.4                  # finger pad <-> lip window
+PAD_XH = FLAP_XH - 0.3 - PAD_CLR    # flush finger pad (through the lip window)
+PAD_TOP = BTN_ZC + 5.5         # the flap stays thin (flexible) above the pad
+TIE_W, TIE_T = 0.6, 0.5        # 2 break-away ties under the flap (it is printed hanging from its hinge)
+E_PLA = 3300.0                 # MPa, PLA, for the force / strain estimates
+MU = 0.3                       # PLA on PLA
 
 # ---- board clamp: crush bumps on the lid ribs take up the board-thickness tolerance ----
 RIB_LIFT = 0.4                 # rib body stops this far above the display face ...
@@ -359,7 +379,7 @@ def port_notches():
     return out
 
 
-# The NE release button needs the wall stretch E of the USB-C, so the antenna bulkhead sits W of the switch,
+# The NE latch needs the wall stretch E of the USB-C, so the antenna bulkhead sits W of the switch,
 # between the hold-up caps (x 21..29, 11.5 mm tall) and the switch's finger recess; the regulators behind the
 # wall there are only ~2.3 mm tall, far above the pigtail (z -14).
 ANT_X = 38.0
@@ -491,7 +511,7 @@ def ledge():
             led = led - box(nx0, nx1, ny0, ny1, z0 - 0.1, z1 + 0.1)
     for side, xs in (('N', SNAP_N), ('S', SNAP_S)):          # room for the tongues to swing in on release
         for cx in xs:
-            led = led - nbox(cx - SNAP_W_HALF - 1.0, cx + SNAP_W_HALF + 1.0, IY1 - LEDGE - 0.1, IY1 + 0.1,
+            led = led - nbox(cx - LUG_HALF - 0.5, cx + LUG_HALF + 0.5, IY1 - LEDGE - 0.1, IY1 + 0.1,
                              z0 - 0.1, z1 + 0.1, side)
     return led
 
@@ -519,40 +539,51 @@ def build_base():
     # jack LOWER half-holes (base keeps z<PART)
     for y in jy_w: b = b - jack_cyl(-1.5, y)
     for y in jy_e: b = b - jack_cyl(101.5, y)
-    # snaps: tongue pocket in the wall's inner half, the button chamber (= the hook's catch) and the
-    # web hole in front of it, then the captive push button printed in place on 3 break-away ribs
+    # latches: tongue + lug pocket, the room around the press flap and below it, the dust-lip window; then the
+    # teeth and the flaps themselves (each hanging from the wall at its top)
     for side, xs in (('N', SNAP_N), ('S', SNAP_S)):
         for cx in xs:
-            b = (b - _tongue_pocket(cx, side) - _hook_pockets(cx, side) - _wedge_slot(cx, side)
-                 - _button_chamber(cx, side) - _web_hole(cx, side))
+            b = b - _latch_pocket(cx, side) - _flap_room(cx, side) - _lower_room(cx, side) - _window(cx, side)
     for side, xs in (('N', SNAP_N), ('S', SNAP_S)):
         for cx in xs:
-            b = b + _button(cx, side)
+            for sx in (-1, 1):
+                b = b + prism_yz(tooth_poly(), cx + sx * (T_HALF + POCKET_C), cx + sx * LUG_HALF, side)
+            b = b + _flap(cx, side)
+            if stop_corner()[0] < STOP_MIN_U:
+                b = b + _stop_ridge(cx, side)
     b.label = "base"
     return b
 
 
-# ---- snap + release/lift button geometry (N-wall frame u = y - IY1, outward; the S wall is the mirror)
-#  closed : the two side hooks sit under their 30 deg catches and the tongue spring pulls the lid DOWN (self-
-#           seating, no rattle); the button's 45 deg wedge sits C0 under the tongue's 45 deg chamfer (no load,
-#           nothing creeps, the lid is not lifted off its seat)
-#  press  : the wedge pushes the tongue in until the hooks are free, then the same contact lifts the lid
-#  let go : the hook tips rest on the wall face above their catch -> the lid stays up, a gap to grip
-#  close  : push the lid down: the hooks' 45 deg lead-in bends the tongue in, the descending chamfer pushes a
-#           pressed-in button back out; no button needs touching
+# ---- snap + press-flap geometry (N-wall frame u = y - IY1, outward; the S wall is the mirror)
+#  closed : the tongue's two side lugs sit under the teeth in the pocket side walls (30 deg: the lid is held down);
+#           the flap's 45 deg wedge sits C0 under the tongue's 45 deg end (no load, nothing creeps)
+#  press  : the finger pad bends the flap in (hinged at its top); its wedge pushes the tongue end in until the lugs
+#           pass the teeth, then the same contact lifts that corner of the lid by BTN_LIFT
+#  let go : the flap springs back; the lugs rest on the teeth's inner faces above their catch -> that corner stays up
+#  close  : push the lid down: the lugs' 45 deg lead-ins slide over the teeth's 45 deg tops and bend the tongue in
 import math
 TAN_C = math.tan(math.radians(CATCH_DEG))
-Z_CH_TOP = BTN_ZC + 1.0                       # tongue chamfer, outer (top) corner
-HOOK_TOP0 = BTN_ZC + 1.2                      # hook top where it leaves the tongue face
-Z_TIP = HOOK_TOP0 - (U_S + E_ENG - U_T) * TAN_C          # hook tip (outermost edge)
-Z_CE = HOOK_TOP0 - (U_S - U_T + HOOK_PRE) * TAN_C        # catch edge on the wall face
-Z_HB = Z_TIP - HOOK_LEAD                                 # hook bottom (end of the 45 deg lead-in)
-POCKET_FLOOR = Z_HB - 0.85                               # tongue + hook pockets in the base wall
+Z_CH_TOP = BTN_ZC + 1.0                       # tongue end chamfer, outer (top) corner
 WEDGE_K = (Z_CH_TOP - U_T) - C0               # wedge face at rest: z = u + WEDGE_K (45 deg, C0 under the chamfer)
-R_HOLE = BTN_D / 2 + FACE_CLR                 # web hole radius
-Z_FB = BTN_ZC - R_HOLE - FLANGE_BELOW         # flange bottom (keel root)
-Z_CH0 = Z_FB - KEEL - RIB_H                   # chamber floor
-Z_WS = (U_TIP + WEDGE_K) - (U_STOP - (U_TIP - BTN_TRAVEL)) - PIPZ   # wedge-slot floor (underside at full travel)
+TIP_TOP = U_TIP + WEDGE_K                     # wedge tip, top / bottom
+TIP_BOT = TIP_TOP - TIP_H
+Z_WB = TIP_BOT - (U_FI - U_TIP)               # the wedge's 45 deg underside meets the flap here (no support needed)
+Z_FB = Z_WB                                   # flap bottom = the wedge's lower corner (it lands on the stop floor)
+PAD_BOT = Z_FB + 1.0                          # finger pad bottom at the flap face (45 deg chamfer up to the surface)
+
+
+def catch_z(u):
+    """lug top (and, HOOK_PRE lower, the tooth underside): 30 deg, high at the inside"""
+    return LUG_ZT + (U_T - u) * TAN_C
+
+
+Z_CE = catch_z(U_T - E_ENG)                   # catch edge: the tooth's inner bottom corner
+LUG_ZB = LUG_ZT - LUG_FLAT - (U_T - LUG_U0)   # lug bottom (end of its 45 deg lead-in, at the lug's inner face)
+Z_LUGC = LUG_ZT - 0.3                         # where the tooth holds the tongue (deflection reference: the catch,
+                                              # just under the lug top -- not the middle of the now tall lug)
+LUG_FLOOR = LUG_ZB - 0.5                      # tongue + lug pocket floor
+Z_TT = Z_CE + TOOTH_H                         # tooth top
 
 
 def _my(y0, y1, side):
@@ -570,16 +601,11 @@ def ubox(x0, x1, u0, u1, z0, z1, side):
     return nbox(x0, x1, IY1 + u0, IY1 + u1, z0, z1, side)
 
 
-def ncyl(cx, cz, y0, y1, d, side):
-    """cylinder along Y (N-wall frame, absolute y, mirrored for 'S')"""
-    ya, yb = _my(y0, y1, side)
-    return Pos(cx, (ya + yb) / 2, cz) * Rot(90, 0, 0) * Cylinder(radius=d / 2, height=abs(yb - ya))
-
-
 def prism_yz(pts, x0, x1, side):
     """prism with the polygon pts [(u, z), ...] (u = y - IY1, N-wall frame) as its cross-section, from x0 to x1.
     The polygon is normalised to counter-clockwise, and the result is checked to really span x0..x1 (a
     clockwise polygon extrudes to -x: the cause of the first design's misplaced hooks)."""
+    x0, x1 = min(x0, x1), max(x0, x1)
     pts = [(IY1 + u, z) for u, z in pts]
     if side == 'S':
         pts = [(IY0 + IY1 - y, z) for y, z in pts]
@@ -594,7 +620,7 @@ def prism_yz(pts, x0, x1, side):
 
 
 def u_in(z):
-    """tongue inner face: taper T_ROOT at Z_ROOT -> T_TIP at the button centre (linear, extrapolated below)"""
+    """tongue inner face: taper T_ROOT at Z_ROOT -> T_TIP at the wedge contact (linear, extrapolated below)"""
     return U_T - (T_ROOT + (T_TIP - T_ROOT) * (Z_ROOT - z) / (Z_ROOT - BTN_ZC))
 
 
@@ -606,119 +632,217 @@ def ch_bot():
 
 
 def f_bend(z):
-    """tongue deflection shape, 1 at the hook tip (end-loaded cantilever from Z_ROOT, straight beyond)"""
-    xi = (Z_ROOT - z) / (Z_ROOT - Z_TIP)
+    """tongue deflection shape, 1 at the lugs (end-loaded cantilever from Z_ROOT, straight beyond)"""
+    xi = (Z_ROOT - z) / (Z_ROOT - Z_LUGC)
     if xi <= 0:
         return 0.0
     return xi * xi * (3 - xi) / 2 if xi <= 1 else 1 + 1.5 * (xi - 1)
 
 
 def _stiffness():
-    """(k N/mm at the hook tip, max surface strain per mm of hook-tip deflection) of the tapered tongue"""
+    """(k N/mm at the lugs, max surface strain per mm of lug deflection) of the tapered tongue"""
     import numpy as np
-    L = Z_ROOT - Z_TIP
+    L = Z_ROOT - Z_LUGC
     xs = np.linspace(0, L, 2001)
     t = T_ROOT + (T_TIP - T_ROOT) * xs / (Z_ROOT - BTN_ZC)
     w = 2 * T_HALF
-    k = 1 / np.trapezoid((L - xs) ** 2 / (E_PETG * w * t ** 3 / 12), xs)
-    return float(k), float((6 * k * (L - xs) / (E_PETG * w * t ** 2)).max())
+    k = 1 / np.trapezoid((L - xs) ** 2 / (E_PLA * w * t ** 3 / 12), xs)
+    return float(k), float((6 * k * (L - xs) / (E_PLA * w * t ** 2)).max())
 
 
 K_TONGUE, EPS_PER_MM = _stiffness()
-FCH = f_bend((Z_CH_TOP + ch_bot()[1]) / 2)    # the chamfer moves this much per mm at the hook tip
-S_UNLATCH = C0 + E_ENG * (FCH + TAN_C)        # all four pressed: hooks clear their catch at this travel ...
-S_FULL = C0 + FCH * E_ENG + BTN_LIFT          # ... and the lid is BTN_LIFT up at this one
+FCH = f_bend((Z_CH_TOP + ch_bot()[1]) / 2)    # the chamfer moves this much per mm at the lugs
+BTN_LIFT = E_ENG * TAN_C + 0.2                # lift after unlatching: the lug tops end 0.2 above the catch edge
+S_UNLATCH = C0 + E_ENG * (FCH + TAN_C)        # wedge travel: lugs free (the lid rises E*tan30 on the way) ...
+S_FULL = C0 + FCH * E_ENG + BTN_LIFT          # ... and that corner fully lifted
+S_MAX = S_FULL + 0.2                          # the flap's stop (its lower inner corner lands on a 45 deg floor)
+LEVER_W = Z_HINGE - BTN_ZC                    # hinge -> wedge
+THETA_MAX = math.asin(S_MAX / LEVER_W)
 
 
 def press_force(d):
-    """button force with the hook tip deflected d (45 deg wedge, friction MU)"""
+    """force at the wedge with the lugs deflected d (45 deg wedge, friction MU)"""
     return K_TONGUE * d * (1 + MU) / (1 - MU)
 
 
 def pull_off():
-    """force per tongue to pull the closed lid off (hooks on the 30 deg catches, friction MU)"""
+    """force per tongue to pull the closed lid off (lugs on the 30 deg teeth, friction MU)"""
     t = math.tan(math.radians(90 - CATCH_DEG))
     return K_TONGUE * E_ENG * (MU + t) / (1 - MU * t)
 
 
-def _tongue_pocket(cx, side):
-    """slot in the wall's inner half for the tongue; open to the cavity and up into the shiplap recess"""
-    c = LAP_CLR
-    return ubox(cx - SNAP_W_HALF - c, cx + SNAP_W_HALF + c, -0.01, U_S, POCKET_FLOOR, LAP_LO, side)
+def flap_bending(delta):
+    """(N, strain) of the flap with the wedge moved delta: a plate FLAP_T thick bending between the hinge and the
+    pad (the pad + wedge part is stiff)"""
+    L, b = LEVER_W, PAD_TOP - BTN_ZC
+    I = 2 * FLAP_XH * FLAP_T ** 3 / 12
+    k = 3 * E_PLA * I / (L ** 3 - b ** 3)
+    return k * delta, 3 * delta * L * FLAP_T / (2 * (L ** 3 - b ** 3))
 
 
-def _hook_pockets(cx, side):
-    """pockets beside the button chamber for the side hooks; their 30 deg ceiling is the catch"""
-    poly = [(U_S - 0.01, POCKET_FLOOR), (POCKET_U, POCKET_FLOOR), (POCKET_U, Z_CE - (POCKET_U - U_S) * TAN_C),
-            (U_S - 0.01, Z_CE + 0.01 * TAN_C)]
-    out = None
+# ---- 2D kinematics of the wedge on the tongue end (u, z section through the latch centre) ----
+def _rot_flap(pts, th):
+    """the flap turned by th about its hinge (bottom inward)"""
+    uh = (U_FI + U_FO) / 2
+    c, s_ = math.cos(th), math.sin(th)
+    return [(uh + (u - uh) * c + (z - Z_HINGE) * s_, Z_HINGE - (u - uh) * s_ + (z - Z_HINGE) * c) for u, z in pts]
+
+
+def wedge_poly():
+    return [(U_TIP, TIP_TOP), (U_FI, U_FI + WEDGE_K), (U_FI, Z_WB), (U_TIP, TIP_BOT)]
+
+
+def _tongue_end(t):
+    """tongue end section (convex) on the release path t: lugs in by min(t, E), lid up t*tan30 while engaged, then
+    straight up; it turns with the cantilever slope"""
+    dl = min(t, E_ENG)
+    h = dl * TAN_C + max(0.0, t - E_ENG)
+    cu, cz = ch_bot()
+    zq = Z_CH_TOP + 2.5
+    pts = [(u_in(zq), zq), (U_T, zq), (U_T, Z_CH_TOP), (cu, cz)]
+    phi = 1.5 * dl / (Z_ROOT - Z_LUGC)               # end slope of the cantilever (bottom swings in)
+    c, s_ = math.cos(phi), math.sin(phi)
+    out = []
+    for u, z in pts:
+        du, dz = u - U_T, z - Z_LUGC
+        u2, z2 = U_T + du * c + dz * s_, Z_LUGC - du * s_ + dz * c
+        out.append((u2 - dl * FCH, z2 + h))
+    return out, dl, h
+
+
+def _sep(P, Q):
+    """True if the convex polygons P, Q do not overlap (separating axis)"""
+    for poly in (P, Q):
+        for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+            nx, ny = y2 - y1, x1 - x2
+            a = [nx * x + ny * y for x, y in P]
+            b = [nx * x + ny * y for x, y in Q]
+            if max(a) <= min(b) + 1e-9 or max(b) <= min(a) + 1e-9:
+                return True
+    return False
+
+
+def flap_kinematics(steps=60):
+    """Press the flap from rest to its stop: for every flap angle the smallest release-path position t at which the
+    tongue end clears the turned wedge. Returns wedge travel at which the lugs are free, the lift at S_FULL and at
+    the stop, and the smallest gap between the flap and the tongue's outer face over the stroke."""
+    res, t = [], 0.0
+    for i in range(steps + 1):
+        th = THETA_MAX * i / steps
+        W = _rot_flap(wedge_poly(), th)
+        lo, hi = t, 4.0
+        if not _sep(_tongue_end(lo)[0], W):
+            for _ in range(40):
+                mid = (lo + hi) / 2
+                lo, hi = (lo, mid) if _sep(_tongue_end(mid)[0], W) else (mid, hi)
+            t = hi
+        _, dl, h = _tongue_end(t)
+        s = LEVER_W * math.sin(th)
+        gap = 9.0                                      # flap inner face vs tongue outer face, above the wedge
+        for k in range(41):
+            z = (U_FI + WEDGE_K) + (Z_HINGE - (U_FI + WEDGE_K)) * k / 40
+            fu = _rot_flap([(U_FI, z)], th)[0]
+            tu = U_T - dl * f_bend(fu[1] - h)
+            gap = min(gap, fu[0] - tu)
+        res.append((s, t, dl, h, gap))
+    s_rel = next((r[0] for r in res if r[2] >= E_ENG - 1e-6), None)
+    h_full = min((r for r in res if r[0] >= S_FULL - 1e-6), key=lambda r: r[0])[3] if S_FULL <= res[-1][0] else None
+    return dict(release=s_rel, lift_full=h_full, lift_max=res[-1][3], gap=min(r[4] for r in res), steps=res)
+
+
+# ---- base: pockets, teeth, the flap ----
+def tooth_poly():
+    """tooth in the pocket side wall (u, z): 30 deg underside = the catch, 45 deg lead-in chamfer on its inner top"""
+    u0 = U_T - E_ENG
+    return [(u0, catch_z(u0) - HOOK_PRE), (U_S + 0.01, catch_z(U_S + 0.01) - HOOK_PRE), (U_S + 0.01, Z_TT),
+            (u0 + 0.8, Z_TT), (u0, Z_TT - 0.8)]
+
+
+def _latch_pocket(cx, side):
+    """tongue + lug channels, open to the cavity and up to the parting"""
+    return ubox(cx - LUG_HALF, cx + LUG_HALF, -0.01, U_S, LUG_FLOOR, PART + 0.02, side)
+
+
+def _flap_room(cx, side):
+    """the wall from the pocket out to the dust lip around the flap (flap, its slot, the lip gap)"""
+    return ubox(cx - FLAP_XH - FLAP_SLOT, cx + FLAP_XH + FLAP_SLOT, U_S - 0.01, U_LIP, Z_FB - FLAP_SLOT, Z_HINGE, side)
+
+
+def stop_corner():
+    """where the flap's lower inner corner ends at the stop"""
+    return _rot_flap([(U_FI, Z_FB)], THETA_MAX)[0]
+
+
+def _floor(u):
+    """floor under the wedge: 45 deg up inward through the flap's corner at the stop (= the stop), flat further out"""
+    pu, pz = stop_corner()
+    return max(pz - (u - pu), Z_FB - FLAP_SLOT) if u > pu else pz - (u - pu)
+
+
+def _env(u):
+    return _floor(u)
+
+
+STOP_MIN_U = 0.5                                  # the flap corner must land this far inside the wall face ...
+STOP_RIDGE = 0.6                                  # ... or on a ridge standing this far proud of it into the cavity
+
+
+def _stop_ridge(cx, side):
+    """With the long stroke of the 1.2 mm lugs (2026-11-28) the flap's lower inner corner swings past the inner wall
+    face: a ridge on the cavity floor along the wall carries the 45 deg stop face on into the cavity."""
+    pu, pz = stop_corner()
+    u0 = pu - STOP_RIDGE
+    return prism_yz([(0.05, Z_base_in - 0.01), (u0, Z_base_in - 0.01), (u0, _floor(u0)), (0.05, _floor(0.05))],
+                    cx - WEDGE_XH, cx + WEDGE_XH, side)
+
+
+def _lower_room(cx, side):
+    """under the pocket: where the wedge and the flap's lower end swing in, down to the stop floor"""
+    pu, pz = stop_corner()
+    ux = pu + (pz - (Z_FB - FLAP_SLOT))               # the 45 deg floor meets the flat one here
+    poly = [(-0.01, LUG_FLOOR + 0.01), (U_LIP, LUG_FLOOR + 0.01), (U_LIP, Z_FB - FLAP_SLOT), (ux, Z_FB - FLAP_SLOT),
+            (-0.01, _floor(-0.01))]
+    return prism_yz(poly, cx - FLAP_XH - FLAP_SLOT, cx + FLAP_XH + FLAP_SLOT, side)
+
+
+def _window(cx, side):
+    """window in the dust lip for the finger pad (its bottom edge 45 deg, parallel to the pad's chamfer)"""
+    zb = lambda u: PAD_BOT - PAD_CLR * 2 ** 0.5 + (u - U_FO)
+    poly = [(U_LIP - 0.01, PAD_TOP + PAD_CLR), (WALL + 0.1, PAD_TOP + PAD_CLR), (WALL + 0.1, zb(WALL + 0.1)),
+            (U_LIP - 0.01, zb(U_LIP - 0.01))]
+    return prism_yz(poly, cx - PAD_XH - PAD_CLR, cx + PAD_XH + PAD_CLR, side)
+
+
+def _flap(cx, side, th=0.0):
+    """the press flap as printed (th = 0) or turned in by th: plate hanging from the wall at Z_HINGE, flush finger
+    pad (45 deg chamfer under it), the 45 deg wedge, and 2 break-away ties under it"""
+    plate = ubox(cx - FLAP_XH, cx + FLAP_XH, U_FI, U_FO, Z_FB, Z_HINGE + 0.01, side)
+    pad = prism_yz([(U_FO - 0.01, PAD_BOT), (WALL, PAD_BOT + (WALL - U_FO)), (WALL, PAD_TOP), (U_FO - 0.01, PAD_TOP)],
+                   cx - PAD_XH, cx + PAD_XH, side)
+    wp = [(U_TIP, TIP_TOP), (U_FI + 0.05, U_FI + 0.05 + WEDGE_K), (U_FI + 0.05, Z_WB), (U_TIP, TIP_BOT)]
+    f = plate + pad + prism_yz(wp, cx - WEDGE_XH, cx + WEDGE_XH, side)
     for sx in (-1, 1):
-        x0, x1 = sorted((cx + sx * POCKET_X0, cx + sx * POCKET_X1))
-        p = prism_yz(poly, x0, x1, side)
-        out = p if out is None else out + p
-    return out
-
-
-def _button_chamber(cx, side):
-    """flange + wedge room from the inner stop to the web, 45 deg roof (prints without support)"""
-    zr = BTN_ZC + R_HOLE
-    poly = [(U_STOP, Z_CH0), (U_FO, Z_CH0), (U_FO, zr), (U_S, zr + (U_FO - U_S)), (U_STOP, zr + (U_FO - U_S))]
-    return prism_yz(poly, cx - FLANGE_XH - PIPX, cx + FLANGE_XH + PIPX, side)
-
-
-def _wedge_slot(cx, side):
-    """where the wedge moves in front of the inner stop (open to the cavity)"""
-    return ubox(cx - WEDGE_XH - PIPX, cx + WEDGE_XH + PIPX, -0.01, U_STOP + 0.01, Z_WS, LAP_LO, side)
-
-
-def _web_hole(cx, side):
-    """Round guide hole for the button face, with a 45 deg teardrop roof (review 2026-11-22): a flat-crowned
-    round hole printed one layer above the printed-in-place button would sag onto it and weld it."""
-    h = ncyl(cx, BTN_ZC, IY1 + U_FO - 0.01, OY1 + 0.1, 2 * R_HOLE, side)
-    y0, y1 = (IY1 + U_FO - 0.01, OY1 + 0.1) if side == 'N' else (OY0 - 0.1, IY0 - U_FO + 0.01)
-    roof = Pos(cx, (y0 + y1) / 2, BTN_ZC + R_HOLE / 2 ** 0.5) * Rot(0, 45, 0) * Box(R_HOLE, y1 - y0, R_HOLE)
-    return h + roof
-
-
-def button_profile():
-    """(wedge, flange) cross-sections (u, z) at rest: the wedge (|x| <= WEDGE_XH) is the full profile, the
-    flange (|x| <= FLANGE_XH) only its part behind the web. Nothing of the button sits above its 45 deg face,
-    so a pushed-in button never blocks the tongue."""
-    zw = lambda u: u + WEDGE_K
-    um = (U_FI + U_FO) / 2
-    keel = [(U_FI, Z_FB), (um, Z_FB - KEEL), (U_FO, Z_FB)]
-    wedge = [(U_FO, zw(U_FO)), (U_TIP, zw(U_TIP)), (U_FI, zw(U_TIP) - (U_FI - U_TIP))] + keel
-    flange = [(U_FI, zw(U_FI))] + keel + [(U_FO, zw(U_FO))]
-    return wedge, flange
-
-
-def _button(cx, side, s=None, ribs=True):
-    """captive push button, s mm inward of its rest position (default: as printed, PIP_Y inward), with
-    the 2 break-away ribs that hold it while printing. Round flush face Ø BTN_D; behind the web a flange
-    (outer stop: it cannot pass the web; inner stop: it meets the stop wall after BTN_TRAVEL) carrying the
-    45 deg lifting wedge."""
-    s = PIP_Y if s is None else s
-    wedge, flange = button_profile()
-    sh = lambda pts: [(u - s, z) for u, z in pts]
-    btn = prism_yz(sh(wedge), cx - WEDGE_XH, cx + WEDGE_XH, side) + prism_yz(sh(flange), cx - FLANGE_XH, cx + FLANGE_XH, side)
-    btn = btn + ncyl(cx, BTN_ZC, IY1 + U_FO - 0.05 - s, OY1 - s, BTN_D, side)
-    if ribs:
-        um = (U_FI + U_FO) / 2 - s
-        for dx in (-RIB_DX, RIB_DX):
-            btn = btn + ubox(cx + dx - RIB_L / 2, cx + dx + RIB_L / 2, um - RIB_W / 2, um + RIB_W / 2,
-                             Z_CH0 - 0.05, Z_FB - KEEL + 0.15, side)
-    return btn
+        xc = cx + sx * (FLAP_XH - 1.2)
+        f = f + ubox(xc - TIE_W / 2, xc + TIE_W / 2, U_FI + 0.2, U_FO - 0.2, Z_FB - FLAP_SLOT - 0.05, Z_FB + 0.05, side)
+    return f
 
 
 def button_specs():
     """numbers for the fit check / report"""
-    d_forced = (BTN_TRAVEL - C0) / FCH              # one button to its stop, the lid held by the other three
-    return dict(d=BTN_D, travel=BTN_TRAVEL, unlatch=S_UNLATCH, full=S_FULL, lift=BTN_LIFT, engage=E_ENG, c0=C0,
-                k=K_TONGUE, force=press_force(E_ENG), force_forced=press_force(d_forced), d_forced=d_forced,
-                strain=EPS_PER_MM * E_ENG, strain_forced=EPS_PER_MM * d_forced, pull_off=pull_off(),
-                above_catch=Z_TIP + BTN_LIFT - Z_CE, web=WEB, guided=WEB - BTN_TRAVEL, stop_wall=STOP_T,
-                flange_below=FLANGE_BELOW, stop_overlap=Z_WS - (Z_FB - KEEL), width=2 * T_HALF,
-                travel_left=BTN_TRAVEL - S_FULL, board_swing=E_ENG * f_bend(ZF), board_room=u_in(ZF) + GAP)
+    kin = flap_kinematics()
+    d_forced = (S_MAX - C0) / FCH                     # one flap to its stop, that lid corner held by the other three
+    f_flap, eps_flap = flap_bending(S_FULL)
+    f_flap_max, eps_flap_max = flap_bending(S_MAX)
+    zp = (PAD_TOP + PAD_BOT + (WALL - U_FO)) / 2      # middle of the pad's visible face
+    lever = LEVER_W / (Z_HINGE - zp)
+    return dict(pad_w=2 * PAD_XH, pad_h=PAD_TOP - (PAD_BOT + WALL - U_FO), unlatch=S_UNLATCH, full=S_FULL, stop=S_MAX,
+                lift=BTN_LIFT, engage=E_ENG, c0=C0, k=K_TONGUE, force=press_force(E_ENG),
+                pad_force=(press_force(E_ENG) + f_flap) * lever, force_forced=press_force(d_forced),
+                d_forced=d_forced, strain=EPS_PER_MM * E_ENG, strain_forced=EPS_PER_MM * d_forced,
+                flap_force=f_flap, flap_strain=eps_flap, flap_strain_max=eps_flap_max, pull_off=pull_off(),
+                above_catch=BTN_LIFT - E_ENG * TAN_C, width=2 * T_HALF, lip=WALL - U_LIP,
+                travel_left=S_MAX - S_FULL, board_swing=d_forced * f_bend(ZF), board_room=u_in(ZF) + GAP,
+                kin=kin, lever=lever, free_len=Z_ROOT - Z_LUGC)
 
 # ================================================================= LID
 def clamp_ribs():
@@ -781,25 +905,23 @@ def build_lid():
 
 
 def tongue_poly():
-    """tongue cross-section (u, z) at the button: tapered plate, 45 deg chamfer at the bottom (on the wedge),
-    45 deg root chamfer inside (into the lid ceiling) -- the outer root chamfer is the back slot's roof"""
+    """tongue cross-section (u, z): tapered plate, 45 deg chamfer at its end (on the wedge), 45 deg root chamfer
+    inside (into the lid ceiling) -- the outer root chamfer is the back slot's roof"""
     cu, cz = ch_bot()
     ur = u_in(Z_ROOT)
     return [(U_T, Z_lid_in + 0.05), (U_T, Z_CH_TOP), (cu, cz), (ur, Z_ROOT), (ur - ROOT_CH, Z_ROOT + ROOT_CH),
             (ur - ROOT_CH, Z_lid_in + 0.05)]
 
 
-def hook_poly():
-    """side hook (u, z): 30 deg top (the catch face), 45 deg lead-in underneath, on the tongue"""
-    zt = HOOK_TOP0 + 0.3
-    return [(u_in(zt), zt), (U_T, zt), (U_T, HOOK_TOP0), (U_S + E_ENG, Z_TIP), (U_S + E_ENG - HOOK_LEAD, Z_HB),
-            (u_in(Z_HB), Z_HB)]
+def lug_poly():
+    """side lug (u, z): 30 deg top (the catch face), vertical outer face, 45 deg lead-in underneath"""
+    return [(LUG_U0, catch_z(LUG_U0)), (U_T, LUG_ZT), (U_T, LUG_ZT - LUG_FLAT), (LUG_U0, LUG_ZB)]
 
 
 def _snap(l, cx, side):
-    """The flexible tongue (part of the lid) between two relief slits, free from Z_ROOT down: a slot behind
-    it inside the lid wall (invisible outside, 45 deg roof), the lip/inner wall between the slits replaced
-    by the tapered tongue, two side hooks on it."""
+    """The flexible tongue (part of the lid) between two relief slits, free from Z_ROOT down: a slot behind it inside
+    the lid wall (invisible outside, 45 deg roof), the lip between the slits replaced by the tapered tongue, a lug on
+    either side of its end."""
     for sx in (cx - SNAP_W_HALF, cx + SNAP_W_HALF):
         l = l - ubox(sx - SLIT_W / 2, sx + SLIT_W / 2, -0.1, U_T + TONGUE_BACK, LAP_LO - 0.1, Z_ROOT + 0.6, side)
     tb = TONGUE_BACK
@@ -808,14 +930,13 @@ def _snap(l, cx, side):
     l = l - ubox(cx - T_HALF, cx + T_HALF, -0.1, U_T, LAP_LO - 0.1, Z_lid_in, side)
     l = l + prism_yz(tongue_poly(), cx - T_HALF, cx + T_HALF, side)
     for sx in (-1, 1):
-        h0, h1 = sorted((cx + sx * HOOK_X0, cx + sx * HOOK_X1))
-        l = l + prism_yz(hook_poly(), h0, h1, side)
+        l = l + prism_yz(lug_poly(), cx + sx * (T_HALF - LUG_IN), cx + sx * (T_HALF + LUG_X), side)
     return l
 
 
-def tongue_deflection_at(z, d_tip):
-    """inward deflection of the tongue at height z with the hook tip pushed in d_tip"""
-    return d_tip * f_bend(z)
+def tongue_deflection_at(z, d_lug):
+    """inward deflection of the tongue at height z with the lugs pushed in d_lug"""
+    return d_lug * f_bend(z)
 
 def _self_check():
     # window pockets + printed plugs: printable webs, a real ledge, the spigot inside the tube opening
@@ -829,21 +950,31 @@ def _self_check():
         x0, x1, y0, y1 = led_window(d)
         (bx0, by0, _), (bx1, by1, _) = B3[d["ref"]]["bbox"]
         assert min(bx0 - x0, x1 - bx1, by0 - y0, y1 - by1) >= 0.299, "LED %s too close to its window edge" % d["ref"]
-    for (x0, x1, *_), _t, _r in port_notches():           # notches run up to the parting: keep snaps clear
+    for (x0, x1, *_), _t, _r in port_notches():           # notches run up to the parting: keep the latches clear
         for cx in SNAP_N:
-            assert cx + SNAP_W_HALF + 0.6 < x0 or cx - SNAP_W_HALF - 0.6 > x1, "N snap at x=%s hits a port notch" % cx
-    # release buttons
+            assert cx + LUG_HALF + 0.6 < x0 or cx - LUG_HALF - 0.6 > x1, "N latch at x=%s hits a port notch" % cx
+    # latches: press flap + tongue with side lugs
     bs = button_specs()
-    assert abs(STOP_T + BTN_TRAVEL + FLANGE_T + WEB - WALL) < 1e-6 and abs(U_STOP - STOP_T) < 1e-6, "button wall budget"
-    assert bs["travel_left"] >= 0.03, "full lift needs %.2f of the %.2f mm travel" % (S_FULL, BTN_TRAVEL)
-    assert bs["above_catch"] >= 0.1, "lifted: hooks only %.2f mm above their catch" % bs["above_catch"]
-    assert bs["guided"] >= 0.3, "button face leaves its hole (%.2f mm guided)" % bs["guided"]
-    assert bs["stop_overlap"] >= 1.0, "flange meets the inner stop over only %.2f mm" % bs["stop_overlap"]
-    assert bs["strain_forced"] < 0.02, "tongue strain %.1f %% with one button forced" % (100 * bs["strain_forced"])
+    kin = bs["kin"]
+    assert WALL - U_LIP >= 0.6, "dust lip only %.2f mm" % (WALL - U_LIP)
+    assert FLAP_XH + FLAP_SLOT < T_HALF + POCKET_C, "flap room cuts into the teeth"
+    assert T_HALF + POCKET_C - FLAP_XH >= 0.4, "flap swings into the teeth"
+    # with 1.2 mm engagement the lug is deeper than the 1.2-1.3 mm tongue end: it may stand proud of the tongue's
+    # inner face by a little (the per-part swing check below includes it)
+    assert LUG_U0 >= u_in(LUG_ZB) - 0.8, "lug sticks %.2f mm out of the tongue's inner face" % (u_in(LUG_ZB) - LUG_U0)
+    assert LUG_U0 >= -0.01, "lug reaches past the inner wall face at rest"
+    assert LUG_U0 < U_T - E_ENG - 0.2, "lug does not reach under the whole tooth"
+    assert Z_HINGE <= PART - 2.0, "flap hinge too close to the parting"
+    assert Z_FB - FLAP_SLOT - (Z_base_out + RBOTTOM) >= 1.5, "wall under the flap %.2f mm" % (Z_FB - FLAP_SLOT - Z_base_out - RBOTTOM)
+    assert _env(-0.01) > Z_base_out + RBOTTOM + 1.0, "wedge room reaches the base bottom"
+    assert bs["travel_left"] >= 0.19, "stop only %.2f mm after full lift" % bs["travel_left"]
+    assert bs["above_catch"] >= 0.15, "lifted: lugs only %.2f mm above their catch" % bs["above_catch"]
+    assert kin["release"] is not None and kin["release"] < S_FULL, "the flap never frees the lugs"
+    assert kin["lift_max"] >= BTN_LIFT - 0.05, "lift at the stop only %.2f mm (rotation of the wedge)" % kin["lift_max"]
+    assert kin["gap"] >= 0.1, "flap comes within %.2f mm of the tongue" % kin["gap"]
+    assert bs["strain_forced"] < 0.02, "tongue strain %.1f %% with one flap at its stop" % (100 * bs["strain_forced"])
+    assert bs["flap_strain_max"] < 0.017, "flap hinge strain %.1f %% at the stop" % (100 * bs["flap_strain_max"])
     assert bs["board_swing"] < bs["board_room"] - 0.1, "tongue hits the board edge (%.2f mm)" % bs["board_swing"]
-    assert U_S + E_ENG - HOOK_LEAD > u_in(Z_HB) + 0.1, "hook lead-in runs past the tongue"
-    assert POCKET_X0 - (FLANGE_XH + PIPX) >= 0.75, "wall between chamber and hook pocket"
-    assert HOOK_X0 - POCKET_X0 >= 0.15 and POCKET_X1 - HOOK_X1 >= 0.15, "hook side play in its pocket"
     feats = [("USB-C plug recess", usb_recess()), ("switch finger recess", switch_recess()),
              ("SMA washer seat", (ANT_X - SMA_SPOT_D / 2, ANT_X + SMA_SPOT_D / 2, SMA_SEAT_Y - 1.0, OY1,
                                   ANT_Z - SMA_SPOT_D / 2, ANT_Z + SMA_SPOT_D / 2))]
@@ -851,33 +982,36 @@ def _self_check():
     d_forced = bs["d_forced"]
     for side, xs in (('N', SNAP_N), ('S', SNAP_S)):
         for cx in xs:
-            bx0, bx1 = cx - SNAP_W_HALF - LAP_CLR, cx + SNAP_W_HALF + LAP_CLR
-            assert bx0 > OX0 + RCORNER and bx1 < OX1 - RCORNER, "%s button at x=%s in the corner" % (side, cx)
-            assert LAP_X0 - LAP_CLR <= bx0, "shiplap recess starts inside the tongue pocket"
+            bx0, bx1 = cx - LUG_HALF, cx + LUG_HALF
+            # the pocket sits at the INNER wall face: it must stay inside the cavity's x range; only the flap (out at
+            # the dust lip) must keep clear of the rounded outer corner
+            assert bx0 > IX0 + 0.4 and bx1 < IX1 - 0.4, "%s latch pocket at x=%s past the cavity end" % (side, cx)
+            fx0, fx1 = cx - FLAP_XH - FLAP_SLOT, cx + FLAP_XH + FLAP_SLOT
+            assert fx0 > OX0 + RCORNER and fx1 < OX1 - RCORNER, "%s flap at x=%s in the corner" % (side, cx)
+            assert LAP_X0 - LAP_CLR <= bx0, "shiplap recess starts inside the latch pocket"
             if side == 'N':
-                cuts = [(bx0, bx1, IY1, IY1 + POCKET_U, POCKET_FLOOR, LAP_LO),
-                        (cx - FLANGE_XH - PIPX, cx + FLANGE_XH + PIPX, IY1 + U_STOP, IY1 + U_FO, Z_CH0,
-                         BTN_ZC + R_HOLE + U_FO - U_S),
-                        (cx - R_HOLE, cx + R_HOLE, IY1 + U_FO, OY1, BTN_ZC - R_HOLE, BTN_ZC + R_HOLE)]
+                cuts = [(bx0, bx1, IY1, IY1 + U_S, LUG_FLOOR, PART),
+                        (cx - FLAP_XH - FLAP_SLOT, cx + FLAP_XH + FLAP_SLOT, IY1, OY1, Z_FB - FLAP_SLOT, Z_HINGE)]
                 for what, f in feats:
                     for c in cuts:
                         clash = all(c[2 * i] < f[2 * i + 1] + 0.8 and c[2 * i + 1] > f[2 * i] - 0.8 for i in range(3))
-                        assert not clash, "N button at x=%s comes within 0.8 mm of the %s" % (cx, what)
-            # inward swing below the board (worst case: one button forced to its stop, lid held by the others),
-            # per part sub-mesh at ITS height; the wedge tip sweeps 0.8 mm past the wall at full travel; the
-            # tongue's inner root chamfer reaches ROOT_CH - (T_ROOT - WLAP) into the cavity under the lid ceiling
-            zx0, zx1 = cx - SNAP_W_HALF - 0.3, cx + SNAP_W_HALF + 0.3
-            wx0, wx1 = cx - WEDGE_XH - PIPX - 0.3, cx + WEDGE_XH + PIPX + 0.3
+                        assert not clash, "N latch at x=%s comes within 0.8 mm of the %s" % (cx, what)
+            # inward swing below the board (worst case: one flap at its stop, that lid corner held by the others),
+            # per part sub-mesh at ITS height; the wedge tip sweeps S_MAX past its rest position; the tongue's inner
+            # root chamfer reaches ROOT_CH into the cavity under the lid ceiling
+            zx0, zx1 = cx - LUG_HALF - 0.3, cx + LUG_HALF + 0.3
+            wx0, wx1 = cx - WEDGE_XH - 0.3, cx + WEDGE_XH + 0.3
             for r, p, bb in ((r, p, bb) for r, p in PARTS.items()
                              for bb in (p.get("meshes") or {"": p["bbox"]}).values()):
                 (a0, b0, c0), (a1, b1, c1) = bb
                 hit = []
-                if c0 < ZF and c1 > Z_HB:
-                    zlow = max(c0, Z_HB)
-                    ty0, ty1 = _my(IY1 + u_in(zlow) - tongue_deflection_at(zlow, d_forced) - 0.3, IY1, side)
-                    if a0 < zx1 and a1 > zx0 and b0 < ty1 and b1 > ty0: hit.append("tongue swing")
-                wy0, wy1 = _my(IY1 + U_TIP - BTN_TRAVEL - 0.3, IY1, side)
-                if a0 < wx1 and a1 > wx0 and b0 < wy1 and b1 > wy0 and c0 < BTN_TRAVEL + WEDGE_K + 0.3 and c1 > Z_WS:
+                if c0 < ZF and c1 > LUG_ZB:
+                    zlow = max(c0, LUG_ZB)
+                    hw = (LUG_HALF if zlow < LUG_ZT + 0.5 else T_HALF) + 0.3      # the lugs only at the tongue end
+                    ty0, ty1 = _my(IY1 + min(u_in(zlow), LUG_U0) - tongue_deflection_at(zlow, d_forced) - 0.3, IY1, side)
+                    if a0 < cx + hw and a1 > cx - hw and b0 < ty1 and b1 > ty0: hit.append("tongue swing")
+                wy0, wy1 = _my(IY1 + U_TIP - S_MAX - 0.3, IY1, side)
+                if a0 < wx1 and a1 > wx0 and b0 < wy1 and b1 > wy0 and c0 < TIP_TOP + 0.5 and c1 > _env(U_TIP - S_MAX):
                     hit.append("wedge sweep")
                 gy0, gy1 = _my(IY1 + u_in(Z_ROOT) - ROOT_CH - 0.3, IY1, side)
                 if a0 < zx1 and a1 > zx0 and b0 < gy1 and b1 > gy0 and c1 > Z_ROOT - 0.3:
@@ -923,13 +1057,19 @@ def main():
           " %.2f mm thread left for the antenna" % (ANT_X, ANT_Z, SMA_HOLE_D, "D-flat" if SMA_USE_DFLAT else "teardrop",
           SMA_HEX_AF + SMA_HEX_CLR, SMA_BOSS_W, SMA_BOSS_T, SMA_THREAD_L - SMA_WALL - SMA_WASHER_T - SMA_NUT_T))
     bs = button_specs()
+    kin = bs["kin"]
     print("  W/E walls %.2f mm (flush with the jack barrels), N/S %.1f ; parting edges sharp" % (WALL_WE, WALL))
-    print("  snaps N%s S%s: tongue %.1f -> %.1f mm taper, k %.1f N/mm, hooks %.1f mm under 30 deg catches, pull-off ~%.0f N "
-          "per tongue ; buttons Ø%.0f flush (%.1f mm gap, web %.1f): unlatch at %.2f, lid up %.1f at %.2f of %.1f mm travel, "
-          "~%.1f N per button (%.1f N one forced), strain %.1f %% (%.1f %% forced)"
-          % (SNAP_N, SNAP_S, T_ROOT, T_TIP, bs["k"], E_ENG, bs["pull_off"], BTN_D, FACE_CLR, WEB, S_UNLATCH, BTN_LIFT,
-             S_FULL, BTN_TRAVEL, bs["force"], bs["force_forced"], 100 * bs["strain"], 100 * bs["strain_forced"]))
-
+    print("  latches N%s S%s: tongue %.1f wide, %.1f -> %.1f mm, free %.1f mm, k %.1f N/mm, side lugs %.1f mm under 30 deg "
+          "teeth, pull-off ~%.0f N per tongue" % (SNAP_N, SNAP_S, bs["width"], T_ROOT, T_TIP, bs["free_len"], bs["k"],
+                                                   E_ENG, bs["pull_off"]))
+    print("  press flaps: pad %.1f x %.1f mm flush in a %.1f mm dust lip; wedge travel: lugs free at %.2f (2D: %.2f), "
+          "corner up %.2f at %.2f (2D: %.2f), stop %.2f (2D lift %.2f); flap-tongue gap >= %.2f"
+          % (bs["pad_w"], bs["pad_h"], bs["lip"], S_UNLATCH, kin["release"], BTN_LIFT, S_FULL, kin["lift_full"] or -1,
+             S_MAX, kin["lift_max"], kin["gap"]))
+    print("  forces: wedge %.1f N + flap %.1f N -> ~%.0f N on the pad middle (lever %.2f), %.1f N wedge with one at its stop;"
+          " strain tongue %.1f %% (%.1f %% at the stop), flap %.1f %% (%.1f %% at the stop)"
+          % (bs["force"], bs["flap_force"], bs["pad_force"], bs["lever"], bs["force_forced"], 100 * bs["strain"],
+             100 * bs["strain_forced"], 100 * bs["flap_strain"], 100 * bs["flap_strain_max"]))
 
 if __name__ == "__main__":
     main()

@@ -4,8 +4,8 @@
   2. extruder 2 (clear) only inside the window objects, extruder 1 everywhere else
   3. after the windows are done nozzle 2 is switched off and never heated again; end G-code turns all heaters off
   4. seams (external-perimeter loop starts), mapped back to the ASSEMBLY frame via plates.json, on the tight fits:
-     jack half-holes (0.1 mm play), window pockets and plug sides (0.1 mm), button guide cylinder / web hole and
-     the print-in-place gap faces, measured as the distance to the seam-blocker faces make_print.py paints.
+     jack half-holes (0.1 mm play), window pockets and plug sides (0.1 mm), the press flaps' slot faces and the
+     gap around their finger pads, measured as the distance to the seam-blocker faces make_print.py paints.
      A seam equally close to a free face is a loop corner; one in the outer 20 % of a hole toward its crown /
      bottom is an arc end -- both reported, not gated. Gate: <= 3 seams mid-face ON a fit per class and plate,
      <= 30 on the glued window-plug sides (0.15 mm slip fit).
@@ -92,28 +92,20 @@ def classify(name, a):
                 u = y - E.IY1 if side == "N" else E.IY0 - y
                 for cx in E.SNAP_N:
                     dx = x - cx
-                    if abs(dx) > E.FLANGE_XH + 0.6 or not (-0.2 < u < E.WALL + 0.2) or not (E.Z_CH0 - 0.2 < z < E.BTN_ZC + 4.5):
+                    if not (E.U_S - 0.2 < u < E.WALL + 0.2) or not (E.Z_FB - E.FLAP_SLOT - 0.2 < z < E.Z_HINGE):
                         continue
-                    r = np.hypot(dx, z - E.BTN_ZC)
-                    if u > E.U_FO - 0.05 - E.PIP_Y and abs(r - E.BTN_D / 2) < 0.25:
-                        return "button guide cylinder"
-                    if u > E.U_FO - 0.1 and abs(r - E.R_HOLE) < 0.25 and z < E.BTN_ZC + 0.2:
-                        return "web hole (round part)"
-                    if abs(abs(dx) - E.FLANGE_XH) < 0.25 or abs(abs(dx) - E.WEDGE_XH) < 0.25:
-                        return "button flange/wedge side"
-                    if abs(abs(dx) - E.FLANGE_XH - E.PIPX) < 0.25:
-                        return "button chamber side wall"
+                    if abs(abs(dx) - E.FLAP_XH) < 0.25 or abs(abs(dx) - E.FLAP_XH - E.FLAP_SLOT) < 0.25:
+                        return "press flap slot side"
+                    if u > E.U_LIP - 0.1 and (abs(abs(dx) - E.PAD_XH) < 0.25 or abs(abs(dx) - E.PAD_XH - E.PAD_CLR) < 0.25):
+                        return "finger pad gap"
     return None
 
 
 def _arc_end(c, a):
     """the outer 20 % of a horizontal-axis hole toward its crown / bottom: the loop there has hardly any free
-    face, the jack nose does not bear on it (the jack is soldered to the board, 0.1 mm play all round) and the
-    button crown sits under the 45 deg teardrop roof"""
+    face, the jack nose does not bear on it (the jack is soldered to the board, 0.1 mm play all round)"""
     if c == "jack half-hole":
         return abs(a[2] - E.PART) > 0.8 * E.JACK_R
-    if c in ("button guide cylinder", "web hole (round part)"):
-        return abs(a[2] - E.BTN_ZC) > 0.8 * E.BTN_D / 2
     return False
 
 

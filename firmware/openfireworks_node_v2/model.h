@@ -71,7 +71,8 @@ struct Cue {
 #define MAX_CUES 128
 
 // ---- API used by the web server (thread safe) ----
-bool model_snapshot(DevInfo *d, ChanInfo ch[NCH], int timeout_ms);
+bool model_snapshot(DevInfo *d, ChanInfo ch[NCH], int timeout_ms);  // ch may be nullptr
+int  model_ch_classes(uint8_t cls[NCH]);       // channel classes (ChCls) of the last published snapshot
 int  model_events(Event *out, int max);        // newest first
 void model_event(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void safety_stop(const char *who);             // hard STOP: abort sequence, cancel arm request, disarm

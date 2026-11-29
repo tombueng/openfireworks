@@ -2,7 +2,10 @@
 #include <stdarg.h>
 #include "olog.h"
 
-static const size_t RING = 12288;
+// 5 kB (was 12 kB: web capacity, FLEET_DESIGN 12h): the largest burst of one task without a pause is the event list
+// (40 events, up to ~3.5 kB, printed by the safety task); the big JSON dumps of the console commands are written by the
+// console task directly, not through here. What does not fit is counted (olog_dropped).
+static const size_t RING = 5120;
 static char s_ring[RING];
 static size_t s_head = 0, s_tail = 0;  // head = write, tail = read
 static unsigned s_dropped = 0;
@@ -43,3 +46,10 @@ size_t olog_read(char *dst, size_t max)
 }
 
 unsigned olog_dropped(void) { return s_dropped; }
+
+static uint32_t s_bh[BH_N];
+void boot_heap_mark(int i)
+{
+    if (i >= 0 && i < BH_N) s_bh[i] = esp_get_free_heap_size();
+}
+const uint32_t *boot_heap_marks(void) { return s_bh; }

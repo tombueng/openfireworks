@@ -34,6 +34,10 @@ _autosave-*
 !/hw/3dmodels/ESP32C3_SuperMini_MINIV1.step
 !/hw/3dmodels/Jack_35mm_PJ320A.step
 !/hw/3dmodels/Switch_Slide_LightCountry_5MS1_M6.step
+!/hw/3dmodels/parts/
+/hw/3dmodels/parts/*
+!/hw/3dmodels/parts/Fuse_2920L150DR.step
+!/hw/3dmodels/parts/SOT-223-5_LP38692MP.step
 /hw/footprints/OpenFireworks.pretty/*
 !/hw/footprints/OpenFireworks.pretty/BatteryHolder_Keystone_2477_4xAA.kicad_mod
 !/hw/footprints/OpenFireworks.pretty/ESP32C3_SuperMini_MINIV1.kicad_mod
@@ -48,6 +52,7 @@ _autosave-*
 !/docs/RESPIN3_DESIGN.md
 !/docs/RESPIN3_BUILD_AND_FIRMWARE.md
 !/docs/REPRODUCE.md
+!/docs/FLEET_DESIGN.md
 
 # --- enclosure: reviews, check images, logs, private packaging ---
 /enclosure/review_buttons/
@@ -72,6 +77,8 @@ _autosave-*
 !/tools/circuit/parts_v2.py
 !/tools/circuit/sheet_v2.py
 !/tools/gen_schematic_v2.py
+!/tools/gen_models_f1_u9.py
+!/tools/pcb_values_at_refs.py
 !/tools/pcb/autoroute_v2.py
 !/tools/pcb/autoroute_v2_fresh.py
 !/tools/pcb/build_modules.py
@@ -109,3 +116,6 @@ _autosave-*
 /*.rpt
 /order_*.csv
 /web/studio/*.bak
+
+# local device credentials and other private notes
+/private/

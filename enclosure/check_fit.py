@@ -18,9 +18,9 @@ booleans. Run it capped, after board_model.py + gen_enclosure.py (~10 min at 2 c
    lid tabs stay clear of the connectors, and a standard USB-C plug (overmold envelope) has a free path
    to the C3 USB-C receptacle mouth (programming).
 3. Openings vs the real parts: LED bodies in their windows, jack barrels in their holes, switch
-   actuator in its slot over the full travel; lap clearance, snap-tongue strain and the release buttons
-   (travel releases the hook, no rattle, captive, print-in-place gaps). The solid lid/base/button boolean
-   check is enclosure/review_buttons/interference.py (CAD booleans, run separately).
+   actuator in its slot over the full travel; lap clearance, snap-tongue strain and the press flaps
+   (travel frees the lugs, lift, no rattle, flap strain). The solid lid/base/flap boolean check is
+   enclosure/check_latch.py (CAD booleans, run separately).
 4. Images: fit_plan.png (top view) and fit_sections.png (sections through the critical spots).
 Exit code 1 on any failure.
 """
@@ -301,31 +301,28 @@ def openings():
                                          "knob stands %.2f mm proud of the %.0f x %.0f finger-recess floor (%.2f past the outer wall)"
                                          % (E.SW_TRAVEL, mx, mz, ay1 - fr[2], fr[1] - fr[0], fr[5] - fr[4], ay1 - E.OY1))
     (ok if E.LAP_CLR >= 0.15 else fail)("shiplap lip clearance %.2f mm (outer face, ends, bottom)" % E.LAP_CLR)
-    bs = E.button_specs()
+    bs = E.button_specs(); kin = bs["kin"]
     (ok if bs["strain_forced"] < 0.02 else fail)(
-        "snap tongues %.1f wide, %.1f -> %.1f mm taper with 45° root chamfers, k %.1f N/mm: %.1f %% root strain when "
-        "unlatched, %.1f %% with one button forced to its stop" % (bs["width"], E.T_ROOT, E.T_TIP, bs["k"],
-                                                                   100 * bs["strain"], 100 * bs["strain_forced"]))
-    (ok if bs["travel_left"] >= 0.03 else fail)(
-        "release buttons Ø%.0f flush, %.1f mm from the case ends: hooks (%.1f mm under 30° catches) free at %.2f mm, "
-        "lid up %.1f mm at %.2f of %.1f mm travel (45° wedge on the tongue chamfer); ~%.1f N per button (%.1f N if "
-        "one is forced alone)" % (bs["d"], E.BTN_FROM_END, bs["engage"], bs["unlatch"], bs["lift"], bs["full"],
-                                  bs["travel"], bs["force"], bs["force_forced"]))
-    (ok if bs["above_catch"] >= 0.1 else fail)(
-        "lid stays open: after the lift the hook tips rest on the wall %.2f mm above their catch edge" % bs["above_catch"])
+        "snap tongues %.1f wide, %.1f -> %.1f mm taper, %.1f mm free, k %.1f N/mm: %.1f %% root strain when unlatched, "
+        "%.1f %% with one flap at its stop" % (bs["width"], E.T_ROOT, E.T_TIP, bs["free_len"], bs["k"],
+                                               100 * bs["strain"], 100 * bs["strain_forced"]))
+    (ok if bs["travel_left"] >= 0.19 and kin["release"] < E.S_FULL else fail)(
+        "press flaps (hinged at the top), pad %.1f x %.1f mm, %.1f mm from the case ends: side lugs (%.1f mm under 30° "
+        "teeth) free at %.2f mm wedge travel (2D kinematics %.2f), lid corner up %.2f mm at %.2f, stop at %.2f; "
+        "~%.0f N on the pad middle" % (bs["pad_w"], bs["pad_h"], E.BTN_FROM_END, bs["engage"], bs["unlatch"],
+                                       kin["release"], bs["lift"], bs["full"], bs["stop"], bs["pad_force"]))
+    (ok if bs["above_catch"] >= 0.15 and kin["lift_max"] >= E.BTN_LIFT - 0.05 else fail)(
+        "lid stays open: after the lift the lugs rest on the teeth %.2f mm above their catch edge (2D lift at the stop "
+        "%.2f mm)" % (bs["above_catch"], kin["lift_max"]))
     (ok if bs["c0"] > 0 and E.CATCH_DEG <= 35 else fail)(
-        "no rattle, no creep: closed, the wedge sits %.2f mm under the chamfer (unloaded); the tongue spring pulls "
-        "the lid down on the %.0f° catches (self-seating); pull-off ~%.0f N per tongue" % (bs["c0"], E.CATCH_DEG,
-                                                                                         bs["pull_off"]))
+        "no rattle, no creep: closed, the wedge sits %.2f mm under the tongue end (unloaded); pull-off ~%.0f N per "
+        "tongue on the %.0f° teeth" % (bs["c0"], bs["pull_off"], E.CATCH_DEG))
     (ok if bs["board_swing"] < bs["board_room"] - 0.1 else fail)(
         "tongue swing at the board edge %.2f mm (%.2f mm room)" % (bs["board_swing"], bs["board_room"]))
-    (ok if bs["flange_below"] >= 0.6 and bs["stop_wall"] >= 0.9 and bs["guided"] >= 0.3 else fail)(
-        "captive with the lid off: flange %.1f mm below the Ø%.1f face hole (outward), %.1f mm inner stop wall "
-        "(inward, %.1f mm contact height); web %.1f mm keeps %.1f mm of the face guided at full travel"
-        % (bs["flange_below"], 2 * E.R_HOLE, bs["stop_wall"], bs["stop_overlap"], bs["web"], bs["guided"]))
-    (ok if E.FACE_CLR >= 0.25 and E.PIPX >= 0.25 and E.PIPZ >= 0.4 and E.PIP_Y >= 0.3 else fail)(
-        "print-in-place gaps %.2f face, %.2f sides, %.2f vertical, printed %.2f inward; 45° keel on 2 break-away "
-        "ribs %.1f x %.1f mm, 45° chamber roof (no bridges)" % (E.FACE_CLR, E.PIPX, E.PIPZ, E.PIP_Y, E.RIB_W, E.RIB_L))
+    (ok if kin["gap"] >= 0.1 and bs["flap_strain_max"] < 0.017 and bs["lip"] >= 0.6 else fail)(
+        "flap %.1f mm thick bends %.1f %% (%.1f %% at its stop), stays %.2f mm off the tongue over the stroke; "
+        "%.1f mm dust lip, %.1f mm slot, 2 break-away ties under the flap (solid check: enclosure/check_latch.py)"
+        % (E.FLAP_T, 100 * bs["flap_strain"], 100 * bs["flap_strain_max"], kin["gap"], bs["lip"], E.FLAP_SLOT))
 
 
 # ------------------------------------------------------------------ images

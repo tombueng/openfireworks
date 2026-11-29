@@ -161,7 +161,8 @@ def main():
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
     run(CLI, "pcb", "export", "gerbers", PCB, "-o", tmp + os.sep,
-        "--use-drill-file-origin", "--no-protel-ext", "--layers", LAYERS)
+        "--use-drill-file-origin", "--no-protel-ext", "--layers", LAYERS,
+        "--exclude-value")  # values sit on the silk for the 3D/2D views only (tools/pcb_values_at_refs.py)
     run(CLI, "pcb", "export", "drill", PCB, "-o", tmp + os.sep,
         "--drill-origin", "plot", "--format", "excellon", "--excellon-units", "mm",
         "--excellon-separate-th")
