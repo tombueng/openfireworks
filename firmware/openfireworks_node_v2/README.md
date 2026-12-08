@@ -62,6 +62,8 @@ that already had an admin password keeps it and gets a fleet identity at the fir
 printed once on USB, `wifi` repeats them).
 
 **Password lost / take the node over / give it away:**
+- USB `setpw <password>` — set the admin password of your choice (10..64 characters; echo masked; refused while armed);
+  all web sessions end.
 - USB `resetpw` — new random admin password, printed once (also in FAULT; refused while armed); all web
   sessions end.
 - USB `factoryreset YES` — erases the admin password, fleet identity, WiFi and hotspot credentials and
@@ -314,9 +316,13 @@ link. Rules:
   nodes may differ (asymmetric links): `/api/mesh` on a member can show a better node without a takeover.
 - **Live lock:** no takeover while this node or any alive node is armed, arming, waiting for its BOOT press,
   running a sequence or holds a loaded cue list that has not run yet (`safety_live_flags()`, in HELLO/LSA);
-  an established master is not replaced by a better claim while live, and an armed node never changes its
-  master. **Master lost while live → this node calls `safety_stop("master lost")`** (the normal STOP/disarm
-  path; every armed node does this itself) and logs an ALARM; it claims only when not armed/arming.
+  an established master (epoch > 0, older than 10 s) is not replaced by a better claim of the same or a lower epoch
+  while live. A higher-epoch claim (re-election after a loss), a master of one (epoch 0) and a master hearing a better
+  claim of its own epoch always give way, so a split fleet joins again while armed. A node that has had no fleet time
+  base since boot never claims while the fleet is live; without a master a node holds its last fleet offset. **Master lost while live → the node stays armed** (field policy, owner 2026-12-08): it logs an ALARM and
+  `ANOMALY: master lost while live (kept armed)`, running or pending cue lists go on on the last fleet offset (a
+  pending start without sync records an ANOMALY and starts anyway), and an armed node may claim / follow a new master.
+  STOP, the arm timeout and the node's own web page still apply.
 - `/api/mesh` → `master`, `epoch`, `election` {state, claim, why, liveLock, challenger + for how long, lost,
   changes, `reason` ("#3: best worst-case link 0.91 to 4 present nodes; #1 would be 0.87"; "master
   (hysteresis)" when another one is better but not by 25 %; "live lock"), `scores[]` {q = 1/score, worst/mean
@@ -328,8 +334,8 @@ Measured: after each fleet reboot (7 fleet updates), each forced master loss (HE
 USB nodes checked 2 s apart); master loss → new master 1.6–2.1 s after the master went silent; takeover
 forced with `meshdrop` (60 % of the master's frames from two nodes dropped): handover 24 s after the drop began
 (DR settles in ~4 s, then 20 s); live lock: a cue list loaded remotely on #5 blocked a takeover to a node 86 %
-better for > 40 s ("live lock" in the reason), `seq clear` → handover 20 s later. The "master lost while live →
-disarm" path could not be exercised (no node can arm in FAULT).
+better for > 40 s ("live lock" in the reason), `seq clear` → handover 20 s later. The "master lost while live"
+path could not be exercised (no node can arm in FAULT).
 
 **Routing + relay (§5).** Every node computes next hops from the same matrix (≤ 2 relays). `ROUTE` frames carry
 origin, final destination, hop count, kind; `dst` in the header = next hop. Reliable kinds (STATUS, CMD, ACK,
@@ -737,8 +743,8 @@ are MCU pins. The protections are:
    already reads pressed; the level is debounced (20 ms), the press counts only after ≥ 100 ms released and
    must last 50 ms … 3 s; an ignored press is logged with the reason; BOOT held > 10 s logs a warning (in the
    first 2 minutes after power-on it is the factory reset instead, see "First start"). USB `arm YES` needs no press (USB is physical
-   access). `armbutton off` (USB only) removes the requirement — check first that BOOT is reachable in the
-   closed enclosure; if not, open the case to arm or decide to turn it off.
+   access). **Default off since 2026-12-07** (owner: BOOT is not reachable in the closed enclosure, the admin
+   login is enough); `armbutton on` (USB only) brings the BOOT confirmation back.
 4. Per channel: only a channel that read **plug + continuity OK** at arming fires, once. A per-channel
    **override** (set while disarmed on a plugged channel, UI checkbox or `override <ch> on`) allows an open
    match or a refire; one override = one pulse; pulling the plug clears it.
@@ -747,6 +753,17 @@ are MCU pins. The protections are:
    older than 2 s, is dropped). USB `stop`/`disarm` raise the flag at once, also during long commands. Auto-disarm after 30 min armed (bench build 2 min) and when a cue
    list is complete.
 6. Every pulse is hardware-timed (RMT one-shot ≤ 15 ms, ≤ 8 ms below 5 V rest), with the §6 short abort.
+   A short abort ends **that pulse only**; the node stays armed and a cue list continues.
+7. **Field policy (owner, 2026-12-07): measure and record, do not disarm.** While armed, VSYS < 3.5 V,
+   resting VSYS < 4.0 V, VFIRE < 80 % of VSYS and stopped ADC frames (restarted at once; disarmed only a console line
+   unless it keeps stopping) are recorded as
+   `ANOMALY (recorded, stays armed)` events (one per kind per 10 s) and in the black box; a fire command whose
+   pre-checks fail (OE_RB/FW_OE, chain pattern) skips that pulse only. Every pulse is logged as
+   `FIRE CH<n> J<n+1> <source>: <bridge|time|ABORT|ERROR> <ms>ms V<VSYS before>><min> F<VFIRE at 1.5 ms> pre <continuity
+   class before> <pin V>` (plus a `J<n>: <reason>` line for refused, aborted or ADC-less pulses).
+   Still disarming: STOP / `disarm`, auto-disarm (timeout, end of the cue list), OE_RB low while armed for
+   > 1 ms (barrier 2 lost), the post-pulse chain readback / OE_RB check and a failed IDLE re-park (the next pulse
+   could hit another channel), and a hardware fault during a pulse.
 
 Residual risk: once armed, any valid web session can fire eligible channels until disarm/timeout;
 whoever presses BOOT confirms whatever request is open; **USB is unauthenticated full control** (`arm YES`,
@@ -758,31 +775,49 @@ Fleet UI: see "Fleet phase 5" (pages, API, push). Preview without a board: `pyth
 8022 FLEET` (and `8020 SAFE` / `8021 ARMED` for the "This node" page with mock `/api/status`); `node
 firmware/ui_preview/shoot.mjs` (headless, all three mocks running) writes `ui_<page>_desktop.png` / `ui_<page>_phone.png`
 (1100 / 400 px wide) into this folder for the pages fleet, mesh, show, alarms, log (black box, collected), set (settings),
-node_safe and node_armed, and reports page errors. The mock has no hardware and no security — it only shows the layout.
+node_safe and node_armed (the Fire page with J1, J2, J4 selected as a 1 s chain; armed: that plan loaded), and reports page errors. The mock has no hardware and no security — it only shows the layout.
 
-The "This node" page keeps the rules of the former single-node page:
+The **Fire** page (first tab, this node; formerly "This node") keeps the rules of the former single-node page:
 Served from flash, **mobile first for outdoor use at night or in the cold with gloves**:
 touch targets ≥ 52 px, 17 px text, no double-tap zoom or long-press menu; **STOP** is a full-width bar at the
-bottom of the screen (thumb reach), acts on touch-down and works without login; FIRE is press-and-hold, not a
-double tap (robust with gloves, not triggered by brushing the screen); the channel grid is only rebuilt when it
-changes and never while a finger is down; a banner appears when the node has not answered for 3 s and FIRE is
-then hidden; "Sun" switches to a high-contrast light theme for daylight (remembered on the phone); the screen
-is kept awake (Wake Lock) and FIRE/STOP vibrate where the phone supports it. Header: node name, state badge
-(SAFE / ARMED / FAULT), status line. Sections (diagnostics folded away below the channels):
-- **Buttons**: ARM (needs a passed self-test; shows the BOOT countdown), Check continuity, Self-test, Battery test.
-- **Channels** (24 tiles, J1–J24): class (OK / plug, open / SHORT / no plug), sense voltage, resistance
-  estimate (an e-match shows "< 0.5 kΩ": 1–2 Ω cannot be resolved by this divider; an open plug shows ~100 kΩ),
-  fired + how long ago + result + pulse length, last fault text; disarmed: override checkbox; armed: FIRE
-  (press and hold 0.9 s until the button is full; releasing early cancels) on channels that will fire (red frame).
-- **Device**: VSYS now/rest, VFIRE, V5_LED (estimate — no sense line on the board), chip temperature,
-  FW_ARM/FW_OE, OE readback (GPIO2), arm-key note, pulse length, WiFi clients + weakest RSSI, uptime,
-  watchdog, latched chain word, birth serial, firmware version + build hash.
-- **Self-test** items (boot, T0, T1, scan, OE_RB, T2, T5, T4, T3, overall) and **Battery** (rest, under
-  load, R_int, predicted current).
-- **Sequence**: one cue per line `<seconds> <jack 1-24>` (≤ 3600 s); Load (disarmed), Start (armed; refused
-  if the last cue falls after the remaining arm time). Cues fire in time order, ≥ 20 ms apart; a cue more
-  than 2 s late is skipped and logged; the node disarms at the end.
-- **Events** (last 25, newest first), **Settings** (pulse ms, name, password change, birth time from the
+bottom of the screen (thumb reach), acts on touch-down and works without login; FIRE is press-and-hold (0.9 s until
+the button is full; releasing early cancels), not a double tap; nothing is rebuilt under a finger that holds FIRE;
+when the node has not answered for 3 s the FIRE / ARM area is hidden; "Sun" switches to a high-contrast light theme for
+daylight (remembered on the phone); the screen is kept awake (Wake Lock) and FIRE/STOP vibrate where the phone supports
+it. Layout, top to bottom:
+- **Status card**: node name, state badge (SAFE / ARM? / ARMED / FAULT), VSYS; what is already fine as one green line
+  (battery, self-test, e-matches) and **only what blocks arming** as a row with its fix button (battery too low / no
+  battery voltage, self-test needed, no e-match with continuity); then the four steps *tap jacks › ARM › press BOOT ›
+  hold FIRE* with the current one highlighted; buttons Continuity, Self-test, Battery.
+- **Channels as on the node**: the 24 jacks in their PCB positions seen from the LED side (the board is turned over in
+  the case, so KiCad x is mirrored; positions from `hw/openfireworks_v2.kicad_pcb`): left column J24 … J13, right column
+  J12 … J1, top = the switch / USB edge; each tile shows its WS2812 LED **in the colour the LED has now** (the
+  firmware reports the channel LED buffer as `led` in `/api/status` and `/api/nstat`, so the tile and the LED cannot
+  disagree; colour code below), the jack number, the state (MATCH / OPEN / SHORT / no plug / not measured; armed: WILL
+  FIRE) and the last pulse (result, length, how long ago). The two head LEDs D50 / D49 sit in the middle beside J22 /
+  J10, animated by the same mirror as the Fleet tiles. **Tap a jack to select it**; the order of the taps is the firing
+  order (number badge). "All green" selects every channel with an e-match (armed: every channel that will fire).
+- **How to fire the selection**: *Together* (all cues at 0 s: the node still fires one pulse at a time, ≥ 20 ms
+  apart, so about 25 ms between channels) or *Chain* with a delay in s or ms between consecutive channels.
+- **Action card** (sticks above the STOP bar on a phone): the selection, then
+  - SAFE: **ARM** (greyed until arming can pass). With two or more channels selected, ARM first loads the selection as
+    the node's cue list (`POST /api/seq`, the existing sequence mechanism), then sends the arm request; with one or none
+    it only arms. With the BOOT confirmation on, the card then shows "Press BOOT on the node now" with the countdown.
+    A chain longer than the arm time (show 30 min, bench 2 min) is refused in the page.
+  - ARMED, selection = the plan loaded at arming: **HOLD TO FIRE** starts it (`POST /api/seqstart`); the node fires
+    the cues in time order and disarms when the list is done. One channel selected: **HOLD TO FIRE J<n>** fires it at
+    once (`POST /api/fire`, as before; the node stays armed). Any other multi-channel selection: the plan is fixed at
+    arming, the card says so and offers Disarm / "Select the plan".
+  - While a list runs: cue i / n and the time; STOP aborts the rest.
+  The page remembers the selection and the plan it loaded (browser storage, keyed to the node serial and uptime); a
+  cue list loaded otherwise (Show page, text list) is reported with a Clear button.
+- Folded away: **Channel details** (class, sense voltage, resistance estimate, last pulse, fault text, override checkbox
+  while disarmed: an override fires an open match or refires once), **Cue list as text** (`<seconds> <jack 1-24>` per
+  line; Load disarmed, Start armed; cues ≥ 20 ms apart in practice; a cue more than 2 s late is skipped and logged),
+  **Battery**, **Self-test** (boot, T0, T1, scan, OE_RB, T2, T5, T4, T3, overall), **Device** (VSYS now/rest, VFIRE,
+  V5_LED estimate, chip temperature, FW_ARM/FW_OE, OE readback, BOOT confirmation, pulse length, WiFi clients, uptime,
+  watchdog, latched chain word, serial, firmware), **Events** (last 25, newest first).
+- **Settings** tab, "This node" card (pulse ms, name, password change, birth time from the
   phone clock while unknown, certificate download, logout).
 
 Setup mode (unconfigured): `GET /` setup page, `POST /api/setup` (no session; header `X-Setup: 1`; form
@@ -790,9 +825,9 @@ fields `password`, `password2`, optional `hsSsid`, `hsPass`; answers `{ok, ssid,
 restartS}` and then reboots the node; 409 once configured), `GET /cert.pem`, `POST /api/stop`,
 `POST /api/ota` (`X-OTA: 1`), `GET /api/diag` (`X-Diag: 1`); plain HTTP on
 port 80 answers every path with one static link page (captive portal) and a DNS server answers every name
-with 192.168.4.1. Nothing else is served in setup mode, and port 80/DNS are off once configured.
+with 192.168.4.1. Nothing else is served there. Configured nodes keep both on the fleet AP (field test 2026-12-07): port 80 redirects every path to `https://<the address the request arrived on>/` (192.168.4.1 on the fleet AP, the station address on the hotspot), DNS answers every name with 192.168.4.1, so any typed address and the phone's own captive-portal check lead to the page.
 
-API (all JSON, HTTPS only): `GET /api/status` (session; includes `ssid`, `node`, `nodeNum`, `rev`), `GET /api/nstat` (session; compact status, see "Task stacks"; both also over the WebSocket as `r <id> GET <path>`), `POST /api/login|logout|passwd|arm|scan|selftest|batt|fire|override|pulse|name|birthtime|seq|seqstart|seqclear`
+API (all JSON, HTTPS only): `GET /api/status` (session; includes `ssid`, `node`, `nodeNum`, `rev`, `led` = the 24 channel LED colours as 6 hex digits each, raw levels before the current cap), `GET /api/nstat` (session; compact status incl. `led`, see "Task stacks"; both also over the WebSocket as `r <id> GET <path>`), `POST /api/login|logout|passwd|arm|scan|selftest|batt|fire|override|pulse|name|birthtime|seq|seqstart|seqclear`
 (session + `X-CSRF-Token`), `POST /api/stop` (no session; flooded to every node of the fleet); mesh / fleet: `GET /api/mesh|candidates|diag`,
 `POST /api/join|remove|meshctl`, see "Fleet mesh". The web server never touches hardware: it posts
 `@web …` commands to the safety task (fewer rights than USB: no `mux`, `reboot`, `resetpw`, `armbutton`,
@@ -874,6 +909,8 @@ match the fitted channel LEDs (a bridged channel takes no slot in the chain).
 | `bench ledstep [ms] [n]` | U11 load step 0 → ~0.28 A via the LEDs (§5 step 11; U9 needs an external load) | all |
 | `wifi` | WiFi mode (setup / fleet AP), SSID, password, WiFi-QR payload | show, bench |
 | `resetpw` | new random admin password, printed once; ends all web sessions (also in FAULT, not armed) | all |
+| `hotspot <ssid> [password]` / `hotspot clear` | the phone hotspot / external WiFi the master joins (as the Settings card; password echo masked; not armed) | show, bench |
+| `setpw <password>` | set the admin password (10..64 characters, no spaces; the console echo is masked); ends all web sessions (not armed, not in FAULT) | all |
 | `factoryreset YES` | erase admin password, fleet identity, WiFi/hotspot credentials, settings; reboot into setup mode (also in FAULT, not armed) | all |
 | `name <x>`, `birthtime <ms>` | settings | all |
 | `reboot` | outputs safe, then RTC-watchdog system reset (refused while armed) | all |
@@ -938,7 +975,7 @@ only `status/info/events/adc/batt/name/seq clear|show/reboot/wifi/resetpw/factor
   test with a scope on FW_ARM/FW_OE); temperature sensor and WiFi start/TX not disturbing ADC1 continuous
   (log VSYS/VFIRE frames; the ADC-stall detector faults if frames stop); abort latency under WiFi load.
 - PMF actually offered by the AP (MFPC in a capture); the certificate accepted by an iPhone.
-- Fleet phase 4 with a firing board: master lost while armed → disarm, BOOT confirmation from another node, fleet
+- Fleet phase 4 with a firing board: master lost while armed → stays armed + new master, BOOT confirmation from another node, fleet
   arm, takeover blocked while armed (tested only with a loaded cue list as the live state).
 - Mesh: range outdoors, > 4 nodes, real phones (the tests used a Raspberry Pi as the client), behaviour while
   armed (WiFi TX power at minimum then: links weaken), the LED/fleet-clock alignment with a logic analyser.

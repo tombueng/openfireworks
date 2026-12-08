@@ -162,7 +162,7 @@ bool id_pw_reset_random(void)
 static void settings_default(void)
 {
     memset(&s_set, 0, sizeof(s_set));
-    s_set.arm_button = 1;
+    s_set.arm_button = 0;  // owner 2026-12-07: BOOT is not reachable in the enclosure; the admin login is enough
     s_set.pulse_ms10 = 80;  // 8 ms default (valid under both pulse clamps)
     strcpy(s_set.name, "node");
 }

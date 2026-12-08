@@ -364,6 +364,38 @@ static bool chain_apply_or_fault(uint32_t w)
 
 static bool mux_select(int ch) { return chain_apply_or_fault(w_idle(ch)); }
 
+// Mux channel in the latched word (-1: parked). Decodes w_mux_for(): lo = bits 0-2, hi = bits 3-5, hi 3 = park.
+static int latched_mux_ch(void)
+{
+    uint32_t w = hw_chain_latched();
+    int lo = (int)(w & 7u), hi = (int)((w >> 3) & 7u);
+    return hi < 3 ? hi * 8 + lo : -1;
+}
+// A channel that is not known to be empty can carry continuity current into VFIRE (VFIRE_SENSE_LIFT_V).
+static bool ch_may_lift(int ch) { return ch >= 0 && ch < NCH && s_ch[ch].cls != C_NOPLUG; }
+static bool any_may_lift(void)
+{
+    for (int ch = 0; ch < NCH; ++ch)
+        if (ch_may_lift(ch)) return true;
+    return false;
+}
+// "Rail dead" limit for a self-test peak window: raised only if a channel that may carry continuity current into
+// the rail is selected in it (or was selected just before it: the sense node lags, tau 0.69 ms). A peak < 0 means
+// no ADC frame arrived in the window: that is a failure, never a pass.
+static float vfire_dead_limit(bool lift) { return lift ? VFIRE_DEAD_V + VFIRE_SENSE_LIFT_V : VFIRE_DEAD_V; }
+static bool vfire_peak_ok(float pk, bool lift) { return pk >= 0.0f && pk <= vfire_dead_limit(lift); }
+// LED-stream windows (T0 stream phase, T4): the LED PWM current steps VSYS (only ~50 uF on VSYS) and the step couples
+// capacitively into the dead rail through C69 (VSYS-ARM_GATE) and C70 (ARM_GATE-VFIRE), decaying with 41k * 10 nF.
+// Board 1: VSYS frame means 5.6 .. 6.4 V, VFIRE peak 0.35 V with Q27 off (ratio ~0.4-0.5 of the swing). Allowance:
+// half the VSYS swing measured in the same window, capped at VFIRE_STREAM_ALLOW_MAX_V, so a partial Q27 turn-on or
+// a glitch cannot hide under a large swing (weak cells). Not stacked on the continuity lift: the larger one counts.
+static float stream_allow_v(void)
+{
+    const float lo = adc_low_rail_v(AI_VBAT), hi = adc_peak_rail_v(AI_VBAT);
+    float a = (lo >= 0.0f && hi > lo) ? 0.5f * (hi - lo) : 0.0f;
+    return a > VFIRE_STREAM_ALLOW_MAX_V ? VFIRE_STREAM_ALLOW_MAX_V : a;
+}
+
 // 6/self-test: every OE-on phase starts with a verified word latched while FW_OE was low and
 // ends by latching zeros while FW_OE is still on, >= 5 us, then FW_OE off.
 static bool oe_phase_begin(void)
@@ -645,6 +677,30 @@ static int64_t s_last_frame_seen_us = 0;
 [[maybe_unused]] static int64_t s_vsys_low_since = 0;
 [[maybe_unused]] static int64_t s_ratio_low_since = 0;
 static int64_t s_hot_since = 0;
+static int64_t s_lift_until_us = 0;   // raised hot-rail limit until then (continuity lift, see board.h)
+static int64_t s_adc_restart_us = 0;  // last ADC conversion restart request (stall recovery, any state)
+static int64_t s_adc_rs_win_us = 0;   // start of the current restart-counting window
+static int s_adc_rs_n = 0;            // restart requests in that window
+// Field policy (owner, 2026-12-07): a hobby show device. Measurements are recorded for the analysis afterwards
+// ("why did J7 not go off, was its match odd?"); they never disarm the node. Only faults that could make the NEXT
+// pulse hit a different channel than commanded (post-pulse chain readback, failed re-park, barrier 2 / OE_RB) and
+// operator actions (STOP, disarm, arm timeout, end of the cue list) still disarm. A pre-pulse pattern mismatch only
+// refuses that pulse. note_anomaly() rate-limits one event per kind to once per 10 s.
+enum Anom { AN_VSYS_LOSS = 0, AN_RATIO, AN_REST, AN_ADC, AN_ADC_MANY, AN_N };
+static int64_t s_anom_next_us[AN_N];
+static void note_anomaly(Anom k, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void note_anomaly(Anom k, const char *fmt, ...)
+{
+    int64_t t = now_us();
+    if (t < s_anom_next_us[k]) return;
+    s_anom_next_us[k] = t + 10000000LL;
+    char m[120];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(m, sizeof(m), fmt, ap);
+    va_end(ap);
+    model_event("ANOMALY%s: %s", s_state == ST_ARMED ? " (armed, kept)" : "", m);
+}
 static int64_t s_oe_bad_since = 0;
 static int64_t s_pub_next = 0;
 static int32_t s_temp_read_max_us = 0;  // longest temperature sensor read (USB "seq log")
@@ -685,9 +741,35 @@ static void supervise(void)
     hw_wdt_feed();
     handle_stop();
     int64_t t = now_us();
+    // Checks that need no ADC data run on every pass, also while the conversion is stopped (review 2026-12-07):
+    // barrier 2 (OE_RB must read 1 while FW_OE is low) and the arm timeout.
+    if (s_state == ST_ARMED) {
+#if OFW_ARMING
+        if (!s_oe_phase && !hw_oe_rb()) {
+            if (!s_oe_bad_since) s_oe_bad_since = t;
+            if (t - s_oe_bad_since > 1000) {  // > 1 ms (t in us)
+                disarm_internal("OE_RB low while armed (barrier 2 lost)", true);
+                return;
+            }
+        } else {
+            s_oe_bad_since = 0;
+        }
+        if (t - s_armed_at_us > (int64_t)ARM_TIMEOUT_MS * 1000) {
+            disarm_internal("arm timeout", false);
+            return;
+        }
+#endif
+    } else if (!s_oe_phase && !hw_fw_oe_cmd() && !hw_oe_rb() && s_state != ST_FAULT && s_boot_ok) {
+        if (!s_oe_bad_since) s_oe_bad_since = t;  // disarmed, FW_OE low -> GATE_OE_N must be high
+        if (t - s_oe_bad_since > 5000) enter_fault("OE_RB low with FW_OE off (GATE_OE_N stuck low)");
+    } else {
+        s_oe_bad_since = 0;
+    }
     AdcFrame f;
     adc_frame(&f);
     if (f.seq != s_last_seq) {
+        if (s_last_frame_seen_us && s_state != ST_ARMED && t - s_last_frame_seen_us > (int64_t)ADC_STALL_MS * 1000)
+            olog("no new ADC frame seen for %ld ms\n", (long)((t - s_last_frame_seen_us) / 1000));
         s_last_frame_seen_us = t;
         float dt = s_last_frame_us ? (float)(f.t_mid_us - s_last_frame_us) : 0.0f;
         s_last_seq = f.seq;
@@ -706,48 +788,31 @@ static void supervise(void)
         }
         if (s_state == ST_ARMED) {
 #if OFW_ARMING
-            // OE_RB polled continuously while armed (FW_OE low outside a pulse -> must read 1)
-            if (!s_oe_phase && !hw_oe_rb()) {
-                if (!s_oe_bad_since) s_oe_bad_since = t;
-                if (t - s_oe_bad_since > 1000) {
-                    disarm_internal("OE_RB low while armed (barrier 2 lost)", true);
-                    return;
-                }
-            } else {
-                s_oe_bad_since = 0;
-            }
             if (t - s_last_pulse_end_us >= (int64_t)POST_PULSE_HOLDOFF_US) {
                 if (vs < VSYS_LOSS_V) {  // loss of power: VSYS < 3.5 V for > 2 ms
                     if (!s_vsys_low_since) s_vsys_low_since = t;
-                    if (t - s_vsys_low_since > (int64_t)VSYS_LOSS_US) {
-                        disarm_internal("VSYS < 3.5 V for > 2 ms", false);
-                        return;
-                    }
+                    if (t - s_vsys_low_since > (int64_t)VSYS_LOSS_US)
+                        note_anomaly(AN_VSYS_LOSS, "VSYS %.2f V < 3.5 V > 2 ms", vs);
                 } else {
                     s_vsys_low_since = 0;
                 }
                 if (vs > VSYS_PRESENT_V && vf < ARMED_MIN_RATIO * vs) {  // the rail must follow VSYS
                     if (!s_ratio_low_since) s_ratio_low_since = t;
-                    if (t - s_ratio_low_since > 2000) {
-                        disarm_internal("VFIRE collapsed while armed", true);
-                        return;
-                    }
+                    if (t - s_ratio_low_since > 2000)
+                        note_anomaly(AN_RATIO, "VFIRE %.2f < 0.8 x VSYS %.2f V", vf, vs);
                 } else {
                     s_ratio_low_since = 0;
                 }
-                if (s_rest_valid && s_rest_v < REST_DISARM_V) {
-                    disarm_internal("resting VSYS < 4.0 V", false);
-                    return;
-                }
-            }
-            if (t - s_armed_at_us > (int64_t)ARM_TIMEOUT_MS * 1000) {
-                disarm_internal("arm timeout", false);
-                return;
+                if (s_rest_valid && s_rest_v < REST_DISARM_V)
+                    note_anomaly(AN_REST, "rest VSYS %.2f V < 4.0 V (weak cells)", s_rest_v);
             }
 #endif
         } else {
-            // Disarmed: the rail must be dead (VFIRE_SNS detects a silently hot rail).
-            if (t - s_disarm_at_us > 30000 && vf > VFIRE_HOT_ALARM_V) {
+            // Disarmed: the rail must be dead (VFIRE_SNS detects a silently hot rail). While the mux is (or was
+            // VFIRE_LIFT_HOLD_US ago) on a channel with a plug, continuity current lifts the rail: raised limit.
+            if (ch_may_lift(latched_mux_ch())) s_lift_until_us = t + (int64_t)VFIRE_LIFT_HOLD_US;
+            float hot_v = t < s_lift_until_us ? VFIRE_HOT_ALARM_V + VFIRE_SENSE_LIFT_V : VFIRE_HOT_ALARM_V;
+            if (t - s_disarm_at_us > 30000 && vf > hot_v) {
                 if (!s_hot_since) s_hot_since = t;
                 if (t - s_hot_since > 50000 && s_state != ST_FAULT) {
                     char m[80];
@@ -757,22 +822,28 @@ static void supervise(void)
             } else {
                 s_hot_since = 0;
             }
-            // FW_OE low -> GATE_OE_N must be high (OE_RB 1); otherwise barrier 2 is lost.
-            if (!s_oe_phase && !hw_fw_oe_cmd() && !hw_oe_rb() && s_state != ST_FAULT && s_boot_ok) {
-                if (!s_oe_bad_since) s_oe_bad_since = t;
-                if (t - s_oe_bad_since > 5000) enter_fault("OE_RB low with FW_OE off (GATE_OE_N stuck low)");
-            } else {
-                s_oe_bad_since = 0;
+        }
+    } else if (s_boot_ok && s_last_frame_seen_us && s_state != ST_FAULT &&
+               t - s_last_frame_seen_us > (int64_t)ADC_STALL_MS * 1000) {
+        // ADC frames stopped (radio PHY / flash activity, see board.h): restart the conversion and record it. Never
+        // disarms or faults (field policy above); a self-test or pre-arm window without frames fails on its own.
+        if (!s_adc_restart_us || t - s_adc_restart_us > (int64_t)ADC_RESTART_GAP_MS * 1000) {
+            s_adc_restart_us = t;
+            if (!s_adc_rs_win_us || t - s_adc_rs_win_us > (int64_t)ADC_RESTART_WINDOW_MS * 1000) {
+                s_adc_rs_win_us = t;
+                s_adc_rs_n = 0;
             }
+            if (++s_adc_rs_n > ADC_RESTART_MAX)
+                note_anomaly(AN_ADC_MANY, "ADC keeps stopping (%d restarts / %lu s)", s_adc_rs_n,
+                             (unsigned long)(ADC_RESTART_WINDOW_MS / 1000));
+            adc_request_restart();  // done by adcmon's own "adc" task (owner of the driver's ADC lock)
+            // A single stop while disarmed (typically at radio start, ~2/6.5/8 s after boot) is routine: console
+            // line only. Armed, it is an anomaly event for the post-show analysis.
+            if (s_state == ST_ARMED)
+                note_anomaly(AN_ADC, "ADC stopped %ld ms, restarted", (long)((t - s_last_frame_seen_us) / 1000));
+            else
+                olog("ADC stopped %ld ms, restarted\n", (long)((t - s_last_frame_seen_us) / 1000));
         }
-    } else if (s_boot_ok && s_last_frame_seen_us && t - s_last_frame_seen_us > (int64_t)ADC_STALL_MS * 1000 &&
-               s_state != ST_FAULT) {
-        if (s_state == ST_ARMED) {
-            disarm_internal("ADC stalled", true);
-        } else {
-            enter_fault("ADC stalled (no frame for 50 ms)");
-        }
-        return;
     }
     factory_btn_step(t);
 #if OFW_ARMING
@@ -918,14 +989,16 @@ static bool t0_rail_dead_inner(void)
 {
     olog("T0 rail dead (all mux codes, SCK/MOSI/RCLK/RGB_DATA held high, LED stream)\n");
     bool ok = true;
+    const bool lift = any_may_lift();  // stepping crosses every channel (classes unknown before the first scan)
     adc_peak_reset();
     for (int code = -1; code < NCH && ok; ++code) {
         if (!mux_select(code)) return false;
         wait_ms(2);
     }
     float pk = adc_peak_rail_v(AI_VFIRE);
-    if (pk > VFIRE_DEAD_V) {
-        olog("   FAIL: VFIRE peak %.2f V while stepping the mux codes\n", pk);
+    olog("   mux stepping: VFIRE peak %.2f V (limit %.2f V)\n", pk, vfire_dead_limit(lift));
+    if (!vfire_peak_ok(pk, lift)) {
+        olog("   FAIL: VFIRE peak %.2f V while stepping the mux codes (limit %.2f V)\n", pk, vfire_dead_limit(lift));
         ok = false;
     }
     const struct {
@@ -933,6 +1006,9 @@ static bool t0_rail_dead_inner(void)
         const char *name;
     } held[] = {{PIN_RGB, "RGB_DATA"}, {PIN_MOSI, "MOSI"}, {PIN_SCK, "SCK"}, {PIN_RCLK, "RCLK"}};
     s_led_auto = false;
+    // park first (the stepping ended on CH23): the held-pin and stream phases then see no continuity lift
+    if (!mux_select(MUX_PARK)) return false;
+    wait_ms(5);
     for (auto &h : held) {
         if (h.pin == PIN_RCLK) {
             // SCK high clocked one bit into the chain: re-shift IDLE before RCLK latches it.
@@ -951,7 +1027,8 @@ static bool t0_rail_dead_inner(void)
             hw_pin_force(h.pin, false);
         }
         pk = adc_peak_rail_v(AI_VFIRE);
-        if (pk > VFIRE_DEAD_V) {
+        olog("   %s held high: VFIRE peak %.2f V\n", h.name, pk);
+        if (!vfire_peak_ok(pk, false)) {
             olog("   FAIL: VFIRE peak %.2f V with %s held high\n", pk, h.name);
             ok = false;
         }
@@ -967,7 +1044,10 @@ static bool t0_rail_dead_inner(void)
     leds_wait_idle(20);
     s_led_auto = true;
     pk = adc_peak_rail_v(AI_VFIRE);
-    if (pk > VFIRE_DEAD_V) {
+    const float stream_lim = VFIRE_DEAD_V + stream_allow_v();
+    olog("   LED stream: VFIRE peak %.2f V, VSYS %.2f .. %.2f V (frame means), limit %.2f V\n", pk,
+         adc_low_rail_v(AI_VBAT), adc_peak_rail_v(AI_VBAT), stream_lim);
+    if (pk < 0.0f || pk > stream_lim) {
         olog("   FAIL: VFIRE peak %.2f V while streaming LED frames\n", pk);
         ok = false;
     }
@@ -1102,7 +1182,8 @@ static bool t5_walking_one(uint32_t mask)
         return true;
     }
     bool ok = true;
-    for (int ch = 0; ch < NCH && ok; ++ch) {
+    // Every channel is tested even after a failure, so one self-test run reports all bad channels.
+    for (int ch = 0; ch < NCH; ++ch) {
         if (!(mask & (1u << ch))) continue;
         if (!chain_apply_or_fault(w_idle(ch) | w_gate(ch))) return false;  // FW_OE low, OE_RB 1
         if (!hw_chain_load(w_idle(ch))) {                                  // pre-load zeros
@@ -1117,7 +1198,9 @@ static bool t5_walking_one(uint32_t mask)
         float pk = adc_peak_rail_v(AI_VFIRE);
         wait_ms(MUX_SETTLE_MS);
         float v2 = mux_read_pin_v(ADC_AVG_MS, nullptr);
-        bool this_ok = b && e && v >= T5_ON_MIN_PIN_V && v <= T5_ON_MAX_PIN_V && pk <= VFIRE_DEAD_V &&
+        // T5 selects no-plug channels only: no continuity lift, strict limit
+        bool rail_ok = vfire_peak_ok(pk, false);
+        bool this_ok = b && e && v >= T5_ON_MIN_PIN_V && v <= T5_ON_MAX_PIN_V && rail_ok &&
                        v2 >= CONT_SHORT_MAX_PIN_V;
         s_ch[ch].t5 = this_ok ? TR_PASS : TR_FAIL;
         if (!this_ok) {
@@ -1125,6 +1208,12 @@ static bool t5_walking_one(uint32_t mask)
                  T5_ON_MIN_PIN_V, T5_ON_MAX_PIN_V, v2, pk, b, e);
             ch_fault(ch, "T5: gate on reads %.2f V", v);
             ok = false;
+        }
+        // keep testing the next channel only after a plain channel-voltage failure; anything at rail or barrier
+        // level (FAULT, VFIRE peak, OE_RB not following FW_OE) ends the test at once
+        if (s_state == ST_FAULT || !b || !e || !rail_ok) {
+            ok = false;
+            break;
         }
     }
     if (!mux_select(MUX_PARK)) return false;
@@ -1145,8 +1234,14 @@ static bool t3_oe_on_zeros(bool streaming, uint32_t allow_short)
         leds_show();
         s_led_auto = false;
         s_stream = true;
+        // let the LED load step settle first: its VSYS step otherwise falls before CH0's window (no allowance
+        // measured there) while its coupling into VFIRE still shows in CH0's peak (board 1: 0.33-0.36 V)
+        wait_ms(20);
     }
+    int prev_sel = latched_mux_ch();
     for (int ch = 0; ch < NCH; ++ch) {
+        const bool lift = ch_may_lift(ch) || ch_may_lift(prev_sel);  // this channel, or the lag of the one before
+        prev_sel = ch;
         if (!mux_select(ch)) {
             s_stream = false;
             s_led_auto = true;
@@ -1160,10 +1255,17 @@ static bool t3_oe_on_zeros(bool streaming, uint32_t allow_short)
         float pk = adc_peak_rail_v(AI_VFIRE);
         bool low = v < CONT_SHORT_MAX_PIN_V && !(allow_short & (1u << ch));
         if (low) nshort++;
-        bool this_ok = b && e && !low && pk <= VFIRE_DEAD_V;
+        // T4 streams LED frames: allowance for the VSYS-step coupling (stream_allow_v), not added to the lift
+        float lim = vfire_dead_limit(lift);
+        if (streaming) {
+            const float ls = VFIRE_DEAD_V + stream_allow_v();
+            if (ls > lim) lim = ls;
+        }
+        bool this_ok = b && e && !low && pk >= 0.0f && pk <= lim;
         if (!streaming) s_ch[ch].t3 = this_ok ? TR_PASS : TR_FAIL;
         if (!this_ok) {
-            olog("   FAIL: CH%d %.3f V (min %.2f) VFIRE peak %.2f V oe=%d/%d\n", ch, v, CONT_SHORT_MAX_PIN_V, pk, b, e);
+            olog("   FAIL: CH%d %.3f V (min %.2f) VFIRE peak %.2f V (limit %.2f V) oe=%d/%d\n", ch, v, CONT_SHORT_MAX_PIN_V,
+                 pk, lim, b, e);
             ch_fault(ch, "%s: %.2f V with gates driven low", streaming ? "T4" : "T3", v);
             ok = false;
         }
@@ -1183,6 +1285,7 @@ static uint8_t tr(bool ok) { return ok ? TR_PASS : TR_FAIL; }
 
 static bool power_up_selftest(void)
 {
+    const uint32_t rs0 = adc_restart_count();  // a restart inside a peak window could hide part of it
     olog("== power-up self-test (FW_ARM low throughout) ==\n");
     s_busy = true;
     for (int ch = 0; ch < NCH; ++ch) s_ch[ch].fault[0] = 0;
@@ -1197,6 +1300,10 @@ static bool power_up_selftest(void)
     bool t4 = (t0 && t2) ? t3_oe_on_zeros(true, 0) : false;
     bool t3 = (t0 && t2) ? t3_oe_on_zeros(false, 0) : false;  // T3 runs last
     bool ok = t0 && t1 && sc && rb && t2 && t5 && t4 && t3 && s_state != ST_FAULT;
+    if (adc_restart_count() != rs0) {
+        olog("   ADC conversion was restarted during the self-test: result not valid, run it again\n");
+        ok = false;
+    }
     s_st.t0 = tr(t0);
     s_st.t1 = tr(t1);
     s_st.scan = tr(sc);
@@ -1266,6 +1373,9 @@ static void disarm_internal(const char *why, bool fault_after)
         hw_fire_rmt_stop();
     }
     hw_fw_arm(false);
+    // Park the mux (FW_OE is low here): after a fire it still selects the fired channel, whose plug (open or intact
+    // match) would feed continuity current into the rail and hold it at ~0.5-0.8 V, above VFIRE_DEAD_V.
+    if (!hw_chain_apply(w_idle(MUX_PARK), nullptr)) olog("disarm: parking the mux failed (chain)\n");
     s_disarm_at_us = now_us();
     State prev = s_state;
     if (s_state == ST_ARMED) s_state = ST_SAFE;
@@ -1275,14 +1385,17 @@ static void disarm_internal(const char *why, bool fault_after)
     sim_set(0);
 #endif
     int64_t t0 = now_us();
-    bool dead = false;
+    bool dead = false, fresh = false;
     while (now_us() - t0 < (int64_t)DISARM_TIMEOUT_US + 2000) {
         hw_wdt_feed();
         AdcFrame f;
         adc_frame(&f);
-        if (f.t_mid_us > t0 + 1000 && adc_frame_rail_v(&f, AI_VFIRE) < VFIRE_DEAD_V) {
-            dead = true;
-            break;
+        if (f.t_mid_us > t0 + 1000) {
+            fresh = true;
+            if (adc_frame_rail_v(&f, AI_VFIRE) < VFIRE_DEAD_V) {
+                dead = true;
+                break;
+            }
         }
     }
     hw_wdt_set_timeout(WDT_DISARMED_MS);
@@ -1290,7 +1403,12 @@ static void disarm_internal(const char *why, bool fault_after)
     if (prev == ST_ARMED) {
         model_event("DISARMED: %s (%.1f ms to VFIRE < %.1f V)", why, (now_us() - t0) / 1000.0f, VFIRE_DEAD_V);
     }
-    if (!dead) {
+    if (!dead && !fresh) {
+        // ADC conversion stopped: the rail could not be measured (FW_ARM is low, the bleed discharges it). Field
+        // policy: record it, no FAULT; the supervisor restarts the conversion and the hot-rail watch resumes.
+        model_event("ANOMALY: rail not verified after disarm (no ADC data)");
+        if (fault_after) enter_fault(why);
+    } else if (!dead) {
         enter_fault("VFIRE not < 0.3 V within 20 ms after FW_ARM low");
     } else if (fault_after) {
         enter_fault(why);
@@ -1507,8 +1625,7 @@ static bool do_fire(int ch, uint32_t cmd_us, FireReport *r)
         r->end_reason = "refused: no VSYS";
         return false;
     }
-    if (!hw_oe_rb() || hw_fw_oe_cmd() || hw_fw_oe_pad()) {
-        disarm_internal("fire precondition: OE_RB / FW_OE wrong", true);
+    if (!hw_oe_rb() || hw_fw_oe_cmd() || hw_fw_oe_pad()) {  // this pulse only; a lasting OE_RB fault disarms (supervise)
         r->end_reason = "refused: OE_RB/FW_OE";
         return false;
     }
@@ -1547,15 +1664,17 @@ static bool do_fire(int ch, uint32_t cmd_us, FireReport *r)
     uint32_t W = w_idle(ch) | w_gate(ch);
     const char *why = "";
     if (!hw_chain_apply(W, &why)) {
-        olog("fire: %s\n", why);
-        disarm_internal("fire: pattern not verified", true);
+        olog("fire: %s\n", why);  // nothing was latched (apply verifies before RCLK): this pulse only
+        // but W is left in the shift register: put a verified park word back (both registers), else disarm
+        if (!hw_chain_apply(w_idle(MUX_PARK), nullptr)) disarm_internal("fire: pattern refused and park failed", true);
         r->end_reason = "refused: pattern not verified";
         return false;
     }
     // 3. pre-load IDLE (outputs unchanged) and verify
     if (!hw_chain_load(w_idle(ch))) {
-        hw_chain_apply(w_idle(MUX_PARK), nullptr);
-        disarm_internal("fire: IDLE pre-load not verified", true);
+        // the gate pattern is latched (FW_OE low): back to IDLE; only if that cannot be verified either, the next
+        // pulse could hit this channel -> disarm
+        if (!hw_chain_apply(w_idle(MUX_PARK), nullptr)) disarm_internal("fire: IDLE pre-load and park failed", true);
         r->end_reason = "refused: IDLE pre-load";
         return false;
     }
@@ -1590,12 +1709,13 @@ static bool do_fire(int ch, uint32_t cmd_us, FireReport *r)
             }
         }
     }
-    bool checked = false, sag = false, backstop = false;
+    bool checked = false, sag = false, backstop = false, any_frame = false;
     uint32_t seq = 0;
     while (!abort) {
         int64_t t = now_us();
         if (t - t0 >= (int64_t)sw_end) {
-            r->end_reason = "time";
+            // no ADC frame inside the pulse (conversion stopped): no short check, no bridge detection -> say so
+            r->end_reason = any_frame ? "time" : "time (no ADC data)";
             break;
         }
         if (!hw_fw_oe_pad()) {
@@ -1608,6 +1728,7 @@ static bool do_fire(int ch, uint32_t cmd_us, FireReport *r)
         seq = f.seq;
         float ts = (float)(f.t_mid_us - t0);
         if (ts <= 0) continue;
+        any_frame = true;
         float vs = adc_frame_rail_v(&f, AI_VBAT);
         float vf = adc_frame_rail_v(&f, AI_VFIRE);
         if (vs < r->vsys_min) r->vsys_min = vs;
@@ -1639,14 +1760,17 @@ static bool do_fire(int ch, uint32_t cmd_us, FireReport *r)
     s_last_pulse_end_us = now_us();
     r->pulse_us = r->started ? (uint32_t)(tend - t0) : 0;
     r->aborted = abort;
-    if (abort) disarm_internal(r->end_reason, r->hw_fault);  // channel off first (done), rail second
+    // abort (short): only this pulse ends, the node stays armed (field policy); a hardware fault still disarms
+    if (abort && r->hw_fault) disarm_internal(r->end_reason, true);
     if (s_state == ST_FAULT) return false;
     if (!oe_back) {
         disarm_internal("OE_RB not 1 within 10 us after the pulse", true);  // review 2 #4
         return false;
     }
     uint32_t rb = 0;
-    if (!hw_chain_shift_rb(w_idle(ch), &rb) || rb != w_idle(ch)) {
+    // after a disarm, disarm_internal parked the mux: the shift register holds the park word, not w_idle(ch)
+    const uint32_t want = s_state == ST_ARMED ? w_idle(ch) : w_idle(MUX_PARK);
+    if (!hw_chain_shift_rb(want, &rb) || rb != want) {
         disarm_internal("IDLE readback after the pulse failed", true);
         return false;
     }
@@ -1665,8 +1789,10 @@ static bool fire_channel(int ch, uint32_t pulse_us, const char *src, bool bypass
         return false;
     }
     FireReport r;
-    bool ok = do_fire(ch, pulse_us, &r);
     ChanInfo &c = s_ch[ch];
+    const uint8_t cls0 = c.cls;  // continuity before the pulse, for the record
+    const float vpin0 = c.v_pin;
+    bool ok = do_fire(ch, pulse_us, &r);
     if (r.started) {
         c.fired = true;
         c.fired_ms = up_ms();
@@ -1676,8 +1802,13 @@ static bool fire_channel(int ch, uint32_t pulse_us, const char *src, bool bypass
         if (c.override_fire && !r.aborted) c.override_fire = false;  // one override = one shot
         if (r.aborted) ch_fault(ch, "%s", r.end_reason);
     }
-    model_event("FIRE CH%d (%s): %s; %.2f ms; VSYS %.2f->%.2f V; VFIRE@1.5ms %.2f V", ch, src, r.end_reason,
-                r.pulse_us / 1000.0f, r.vsys_before, r.vsys_min, r.vfire_1p5);
+    // one event line (Event.msg is 72 bytes): result, pulse, VSYS before > min, VFIRE at 1.5 ms, continuity before
+    static const char *const RES[] = {"-", "time", "bridge", "ABORT", "ERROR"};  // FireRes order
+    const char *res = !r.started ? "refused" : (c.fire_res < 5 ? RES[c.fire_res] : "?");
+    model_event("FIRE CH%d J%d %.6s: %s %.1fms V%.2f>%.2f F%.1f pre %s %.2f", ch, ch + 1, src, res,
+                r.pulse_us / 1000.0f, r.vsys_before, r.vsys_min, r.vfire_1p5, CLS_NAME[cls0], vpin0);
+    if (!r.started || r.aborted || strstr(r.end_reason, "no ADC"))
+        model_event("J%d: %s", ch + 1, r.end_reason);  // the full reason when it is not a plain end
     if (r.started) bb_pulse((uint8_t)ch, c.fire_res, r.pulse_us, r.vsys_before, r.vsys_min, src, r.end_reason);
     publish();
     return ok;
@@ -1902,9 +2033,12 @@ static void seq_step(void)
     bool sy;
     int64_t tl = now_us();
     int64_t t = seq_elapsed(&sy);
-    if (before && !sy) {  // never start on a clock that is not the fleet's
-        seq_end(SHOW_REFUSED, "show NOT started: fleet clock lost before the start time");
-        return;
+    if (before && !sy) {  // field policy (2026-12-08): start anyway on the last fleet offset, record it once
+        static int64_t s_nosync_noted_T = -1;
+        if (s_nosync_noted_T != s_seq_T_fus) {
+            s_nosync_noted_T = s_seq_T_fus;
+            model_event("ANOMALY: fleet clock lost before the start time, starting on the last offset");
+        }
     }
     int64_t spin_t0 = tl;  // one wait budget per call (start + first cue together <= SEQ_SPIN_US + 0.5 ms)
     if (before && t >= -SEQ_SPIN_US && t < 0) {  // the start is close: wait for it here (a STOP still wins)
@@ -2213,7 +2347,7 @@ void safety_boot(void)
         float pk = adc_peak_rail_v(AI_VFIRE);
         olog("boot: pulldown FW_OE %s, FW_ARM %s, VFIRE peak %.2f V\n", p_oe ? "ok" : "FAIL", p_arm ? "ok" : "FAIL",
              pk);
-        ok &= p_oe && p_arm && pk <= VFIRE_DEAD_V;
+        ok &= p_oe && p_arm && vfire_peak_ok(pk, false);  // no frame in the window is a failure
     } else {
         olog("boot: pulldown test skipped (needs verified IDLE and OE_RB == 1)\n");
         ok = false;
@@ -2285,7 +2419,9 @@ static void cmd_help(void)
          "  fire <ch> [ms]       one pulse on one channel (armed; plug + continuity OK or override)\n"
          "  override <ch> on|off allow firing a channel without plug/continuity or refire (disarmed)\n"
          "  pulse <ms>           default pulse length (2..15, clamped to 8 below 5 V rest)\n"
-         "  armbutton on|off     web arming needs a BOOT press on the node (default on)\n"
+         "  armbutton on|off     web arming needs a BOOT press on the node (default off)\n"
+         "  setpw <password>     set the admin password (USB only, not armed)\n"
+         "  hotspot <ssid> [pw]  external WiFi / phone hotspot the master joins; hotspot clear\n"
          "  seq show | seq start | seq clear | seq log\n"
          "  seq start @<fleet ms> start the loaded list at that fleet time (what the fleet Start sends)\n");
 #endif
@@ -2472,6 +2608,41 @@ static void handle_command(char *line)
         } else if (id_pw_reset_random()) {
             net_revoke_sessions();
             model_event("admin password reset over USB (all web sessions ended)");
+        }
+#if OFW_SHOW
+    } else if (!strcmp(c, "hotspot") && !web) {  // USB: the external WiFi / phone hotspot the master joins (as the UI)
+        bool clr = argc > 1 && !strcmp(argv[1], "clear");
+        const char *ss = clr ? "" : (argc > 1 ? argv[1] : "");
+        const char *pw = clr ? "" : (argc > 2 ? argv[2] : "");
+        if (armed) {
+            olog("not while armed\n");
+        } else if (!clr && (!ss[0] || strlen(ss) > 32 || (pw[0] && (strlen(pw) < 8 || strlen(pw) > 63)))) {
+            olog("usage: hotspot <ssid> [password 8..63]  |  hotspot clear   (no spaces; open network: no password)\n");
+        } else if (!safety_nvs_begin()) {
+            olog("not now (armed / settings being written)\n");
+        } else {
+            bool ok = id_hotspot_set(ss, pw);
+            safety_nvs_end();
+            if (ok) {
+                mesh_cfg_changed();
+                model_event("usb: hotspot %s%s", clr ? "cleared" : "set to ", ss);
+            } else {
+                olog("hotspot: invalid characters\n");
+            }
+        }
+#endif
+    } else if (!strcmp(c, "setpw") && !web) {  // USB = physical access, as resetpw: choose the admin password
+        if (armed) {
+            olog("not while armed\n");
+        } else if (!id_configured()) {
+            olog("not set up yet: join the WiFi %s with a phone and choose the password there\n", id_ap_ssid());
+        } else if (argc < 2 || strlen(argv[1]) < (size_t)ID_PW_MIN || strlen(argv[1]) > 64) {
+            olog("usage: setpw <password, %d..64 characters, no spaces>\n", ID_PW_MIN);
+        } else if (id_pw_set(argv[1])) {
+            net_revoke_sessions();
+            model_event("admin password set over USB (all web sessions ended)");
+        } else {
+            olog("setpw failed\n");
         }
     } else if (!strcmp(c, "factoryreset") && !web) {
         if (armed) {

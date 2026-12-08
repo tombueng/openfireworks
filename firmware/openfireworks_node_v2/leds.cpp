@@ -20,9 +20,16 @@ static Rgb s_logical[NLED_MAX];        // [0..1] heads, [2..25] channels 0..23
 static uint8_t s_tx[NLED_MAX * 3];     // bytes on the wire (only fitted LEDs), stable while in flight
 static size_t s_tx_len = 0;
 static rmt_symbol_word_t s_reset_sym;
+static std::atomic<int> s_inflight{0};    // queued RMT transactions not yet done (2 per frame)
 static uint32_t s_sent_hash = 0;       // logical hash of the last frame sent  // 300 us low = WS2812 latch gap
 
 int leds_count(void) { return 2 + __builtin_popcount(LED_CH_POPULATED & 0xFFFFFFu); }
+
+static bool IRAM_ATTR on_done(rmt_channel_handle_t, const rmt_tx_done_event_data_t *, void *)
+{
+    s_inflight.fetch_sub(1);
+    return false;
+}
 
 bool leds_init(void)
 {
@@ -54,6 +61,9 @@ bool leds_init(void)
     s_reset_sym.duration0 = 3000;
     s_reset_sym.level1 = 0;
     s_reset_sym.duration1 = 1;
+    rmt_tx_event_callbacks_t cbs = {};
+    cbs.on_trans_done = on_done;
+    if (rmt_tx_register_event_callbacks(s_ch, &cbs, nullptr) != ESP_OK) return false;
     if (rmt_enable(s_ch) != ESP_OK) return false;
     s_ok = true;
     leds_clear();
@@ -80,6 +90,23 @@ int leds_ch_lit(Rgb *first)
 }
 
 uint32_t leds_sent_hash(void) { return s_sent_hash; }
+
+// Web UI channel view: the colour the channel LEDs show (the logical buffer the safety task wrote, raw levels before
+// the current cap; a bridged channel without a fitted LED reads black). Read without a lock from the web task: a torn
+// read can only mix two consecutive colours of one LED for one poll.
+void leds_ch_hex(char *out)
+{
+    static const char H[] = "0123456789abcdef";
+    for (int ch = 0; ch < NCH; ++ch) {
+        Rgb c = ((LED_CH_POPULATED >> ch) & 1u) ? s_logical[2 + ch] : Rgb{0, 0, 0};
+        const uint8_t v[3] = {c.r, c.g, c.b};
+        for (int k = 0; k < 3; ++k) {
+            *out++ = H[v[k] >> 4];
+            *out++ = H[v[k] & 15];
+        }
+    }
+    *out = 0;
+}
 
 void leds_clear(void) { memset(s_logical, 0, sizeof(s_logical)); }
 
@@ -141,8 +168,20 @@ static bool queue_frame(bool nonblocking)
     tc.loop_count = 0;
     tc.flags.eot_level = 0;
     tc.flags.queue_nonblocking = nonblocking ? 1 : 0;
-    if (rmt_transmit(s_ch, s_bytes, s_tx, s_tx_len, &tc) != ESP_OK) return false;
-    return rmt_transmit(s_ch, s_copy, &s_reset_sym, sizeof(s_reset_sym), &tc) == ESP_OK;
+    // A frame is two transactions (data + latch gap). Queue depth 4 holds two frames: the streaming path
+    // only adds one while there is room, so the driver never logs "no free transaction descriptor".
+    if (nonblocking && s_inflight.load() > 2) return false;
+    s_inflight.fetch_add(1);  // count before queueing: the done callback may run before rmt_transmit returns
+    if (rmt_transmit(s_ch, s_bytes, s_tx, s_tx_len, &tc) != ESP_OK) {
+        s_inflight.fetch_sub(1);
+        return false;
+    }
+    s_inflight.fetch_add(1);
+    if (rmt_transmit(s_ch, s_copy, &s_reset_sym, sizeof(s_reset_sym), &tc) != ESP_OK) {
+        s_inflight.fetch_sub(1);
+        return false;
+    }
+    return true;
 }
 
 bool leds_show(void)

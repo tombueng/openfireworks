@@ -1021,10 +1021,23 @@ static void pub_time(uint32_t now)
 }
 
 // The offset used: the 2-way median (design section 7) while valid, else the one-way HELLO follow-up.
+static bool s_offset_valid = false;  // this node has had a fleet time base since boot (master or synced follower)
 static void offset_select(uint32_t now)
 {
-    if (s_claim) return;  // the master is the reference: its offset stays as it was when it took over
-    s_offset_us = two_way_ok(now) ? off2_at(esp_timer_get_time()) : s_off1_us;
+    if (s_claim) {
+        s_offset_valid = true;
+        return;
+    }  // the master is the reference: its offset stays as it was when it took over
+    if (two_way_ok(now)) {
+        s_offset_us = off2_at(esp_timer_get_time());
+        s_offset_valid = true;
+    } else if (s_master && s_sync_master == s_master && s_off_n >= 4 && now - s_sync_ms < 3000) {
+        s_offset_us = s_off1_us;
+        s_offset_valid = true;
+    }
+    // else: no master, or no samples from the current one yet: hold the last offset. A lost master no longer
+    // disarms (field policy), so a running or pending cue list must not see the fleet clock jump to an old
+    // master's or a stale one-way value (review 2026-12-08 #1); the new master continues the same time base.
 }
 
 // HELLO of node n (caller holds s_mtx): remember its receive time; from the master: an offset sample.
@@ -3129,9 +3142,16 @@ static void consider_claim(uint8_t num, uint32_t ep, uint16_t sc, uint32_t ev, u
         s_unreach_logged = true;
         return;
     }
-    // live lock: an established master is not replaced by a better claim (e.g. a merge) while live; an armed
-    // or arming node never changes its master (only a lost master ends it: disarm)
-    if (have && ((now - s_m_since > SETTLE_MS && fleet_live(now)) || (safety_live_flags() & (LIVE_ARMED | LIVE_ARMING)))) {
+    // live lock: an established master is not replaced by a better claim of the same or a lower epoch (e.g. a
+    // merge) while live. Since a lost master no longer disarms (field policy), armed nodes elect too, so the lock
+    // must not freeze two masters (review 2026-12-08 #2): a claim with a higher epoch (a re-election after a
+    // loss), a master of one (epoch 0) and a mastership younger than SETTLE_MS always give way. Every master
+    // continues the old fleet time base, so following one does not move the clock.
+    // A master that hears a better claim of its own epoch (two parts of a split fleet that elected separately)
+    // gives way too; its followers then lose it and follow the better one (same time base: both came from the
+    // same lost master).
+    bool live = fleet_live(now) || (safety_live_flags() & (LIVE_ARMED | LIVE_ARMING));
+    if (have && live && s_mepoch != 0 && ep <= s_mepoch && now - s_m_since > SETTLE_MS && !(s_claim && ep == s_mepoch)) {
         if (!s_live_defer_logged) model_event("mesh: claim of #%u (epoch %lu) deferred: fleet is live", num, (unsigned long)ep);
         s_live_defer_logged = true;
         return;
@@ -3197,7 +3217,7 @@ static void master_step(uint32_t now)
             s_mchange_ms = now;
             lost_live = (safety_live_flags() & (LIVE_ARMED | LIVE_ARMING | LIVE_PENDING | LIVE_SEQ_RUN)) != 0;
             model_event("ALARM mesh: master #%u lost (no sign of life for %lu ms)%s", s_lost_num,
-                        (unsigned long)(now - s_mev_ms), lost_live ? " while live: disarming" : "");
+                        (unsigned long)(now - s_mev_ms), lost_live ? " while live: stays armed, cue lists go on" : "");
         } else if (!s_master && (!s_listening || (int32_t)(now - s_listen_until) >= 0)) {
             s_listening = false;
             // election: the best-ranked node claims at once, the next one after 0.5 s if no claim came, ...
@@ -3222,8 +3242,10 @@ static void master_step(uint32_t now)
             const Score *me = score_of(s_self);
             bool alone = !hears || !me || !me->reach;
             if (alone) rank = 2;  // waits 1 s: a fleet that answers again is followed instead
-            if (found && now - t0 >= (uint32_t)rank * CLAIM_STEP_MS &&
-                !(safety_live_flags() & (LIVE_ARMED | LIVE_ARMING))) {
+            // an armed node may claim too (field policy: a lost master never disarms, the fleet needs a new one);
+            // a node without a fleet time base since boot (e.g. rebooted mid-show) never claims while the fleet is
+            // live: the live nodes would follow its uptime clock (the next ranked node claims instead)
+            if (found && now - t0 >= (uint32_t)rank * CLAIM_STEP_MS && (s_offset_valid || !fleet_live(now))) {
                 char why[64];
                 snprintf(why, sizeof(why), alone ? "alone: master of itself (epoch 0)" : "elected (rank %d of %d, score %.2f)",
                          rank + 1, s_nsc, s_score_self / 100.0f);
@@ -3231,7 +3253,9 @@ static void master_step(uint32_t now)
             }
         }
     }
-    if (lost_live) safety_stop("master lost");  // every armed node disarms (fail safe, design section 6)
+    // Field policy (owner, 2026-12-08): a lost master never disarms. Armed nodes stay armed (arm timeout, STOP
+    // and the node's own web page still apply), running or pending cue lists go on on the fleet clock.
+    if (lost_live) model_event("ANOMALY: master lost while live (kept armed)");
     if (ho_to) {
         HandoverP p = {};
         p.from = s_self;

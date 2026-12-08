@@ -8,7 +8,7 @@ header{flex-wrap:wrap;padding-bottom:0}
 .tabs button{min-height:44px;padding:6px 12px;font-size:15px;border-radius:10px;white-space:nowrap;flex:0 0 auto}
 .tabs button.on{background:var(--info);border-color:var(--info);color:#fff;font-weight:800}
 .tabs .cnt{display:inline-block;min-width:20px;padding:0 5px;margin-left:4px;border-radius:10px;background:var(--bad);color:#fff;font-size:13px;font-weight:800}
-.stopbar{position:fixed;left:0;right:0;bottom:0;z-index:9;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:var(--bg);border-top:2px solid var(--line)}
+.stopbar{position:fixed;left:0;right:0;bottom:0;z-index:31;padding:8px 10px calc(8px + env(safe-area-inset-bottom));background:var(--bg);border-top:2px solid var(--line)}
 .stop{display:block;width:100%;min-height:66px;background:#c00000;border:3px solid #ff8080;color:#fff;font-weight:900;font-size:28px;letter-spacing:.12em}
 #banner{position:sticky;top:0;z-index:6;display:flex;gap:8px;align-items:center;background:#8a0000;color:#fff;padding:8px 10px;font-weight:800}
 #banner .t{flex:1;min-width:0}#banner button{min-height:44px;background:#fff;color:#8a0000;border-color:#fff;font-weight:800}
@@ -50,12 +50,38 @@ svg text{fill:var(--tx);font:15px system-ui,sans-serif}#mesh svg{width:100%;heig
 .firebtn{position:relative;overflow:hidden;min-height:58px;background:var(--fire);border:2px solid #ff9db0;color:var(--firetx);font-weight:900;font-size:17px}
 .firebtn::before{content:"";position:absolute;left:0;top:0;bottom:0;width:0;background:#fff;opacity:.55}
 .firebtn.hold::before{width:100%;transition:width .9s linear}.firebtn span{position:relative}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}@media(min-width:420px){.grid{grid-template-columns:repeat(4,1fr)}}@media(min-width:760px){.grid{grid-template-columns:repeat(6,1fr)}}
-.ch{border:3px solid var(--line);border-radius:12px;padding:7px;font-size:14px;min-height:104px;display:flex;flex-direction:column;gap:2px}
-.ch .n{font-weight:900;font-size:22px;line-height:1.1}.ch.ok{border-color:var(--ok)}.ch.open{border-color:var(--warn)}.ch.short{border-color:var(--bad);background:#3a1414}
-body.sun .ch.short{background:#ffe0e0}.ch.noplug{opacity:.6}.ch.fired{border-color:#999;background:#24272c}body.sun .ch.fired{background:#ddd}
-.ch.elig{box-shadow:0 0 0 3px var(--arm) inset}.ch .firebtn{margin-top:auto;width:100%}
-.cls{font-weight:800;font-size:16px}.c-ok{color:var(--ok)}.c-open{color:var(--warn)}.c-short{color:var(--bad)}.c-noplug{color:var(--mu)}
+.fire2{display:grid;gap:10px;margin-bottom:10px}.fire2>.card{margin-bottom:0}
+.fa{position:sticky;bottom:calc(90px + env(safe-area-inset-bottom));z-index:4;border:2px solid var(--tx);box-shadow:0 -6px 18px rgba(0,0,0,.45)}
+@media(min-width:900px){.fire2{grid-template-columns:minmax(0,1fr) 380px;grid-template-areas:"b p" "b a";grid-template-rows:auto 1fr;align-items:start}.bdc{grid-area:b}.pl{grid-area:p}.fa{grid-area:a;top:130px;bottom:auto;box-shadow:none}}
+.sl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sm{min-height:44px;padding:6px 12px;font-size:15px}.tst{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.board{display:grid;grid-template-columns:minmax(0,1fr) 58px minmax(0,1fr);gap:6px 6px;max-width:560px;margin-left:auto;margin-right:auto}
+.jk{position:relative;display:flex;align-items:center;gap:8px;min-height:58px;padding:5px 8px;border:2px solid var(--line);border-radius:10px;background:var(--bg);text-align:left;font-size:13px;line-height:1.15}
+.jk.L{flex-direction:row-reverse}.jk.R{text-align:right}
+.jk .tx{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden}.jk b{font-size:19px;font-weight:900}
+.jk .cs{font-weight:800;white-space:nowrap}.jk .lr{color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.led{flex:0 0 auto;width:24px;height:24px;border-radius:5px;border:2px solid #555;background:var(--lc,#000);box-shadow:0 0 12px var(--lc,transparent)}
+.jk.s-ok{border-color:var(--ok)}.jk.s-open{border-color:var(--warn)}.jk.s-short{border-color:var(--bad)}.jk.s-noplug .tx{opacity:.6}
+.jk .cs.ok{color:var(--ok)}.jk .cs.open{color:var(--warn)}.jk .cs.short,.jk .cs.bad{color:var(--bad)}.jk .cs.noplug{color:var(--mu)}.jk .cs.fired{color:var(--tx)}
+.jk.sel{outline:4px solid var(--tx);outline-offset:1px}
+.jk .ord{position:absolute;top:-9px;min-width:24px;height:24px;border-radius:12px;background:var(--tx);color:var(--bg);font:900 15px/24px system-ui,sans-serif;text-align:center;font-style:normal;padding:0 4px}
+.jk.L .ord{left:-6px}.jk.R .ord{right:-6px}.jk:not(.sel) .ord{display:none}
+.jk .wf{font-weight:900;color:var(--arm)}
+.hd{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:var(--mu)}.hd .hls{margin:0;gap:8px}.hd .hl{width:20px;height:20px;border-radius:4px}
+.lgd{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mu)}.lgd span{display:inline-flex;align-items:center;gap:5px}
+.lc{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid #555}.lc.g{background:#00ff00}.lc.o{background:#ff8000}.lc.r{background:#ff0000}.lc.w{background:#808080}.lc.c{background:#00ffff}.lc.b{background:#000040}.lc.x{background:#000}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}.seg button.on{background:var(--info);border-color:var(--info);color:#fff;font-weight:800}
+.bigb{display:block;width:100%;min-height:72px;font-size:20px;font-weight:900}
+.firebtn.bigb{font-size:21px}.firebtn.hold::before{transition-duration:.9s}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}.okl{color:var(--ok);font-weight:700;font-size:15px}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:15px;color:var(--mu)}.flow span{padding:3px 8px;border-radius:9px;border:1px solid var(--line)}.flow .d{color:var(--ok);border-color:var(--ok)}.flow .c{color:#fff;background:var(--info);border-color:var(--info);font-weight:800}
+.steps li{display:flex;align-items:center;gap:10px;padding:6px 8px;border:2px solid var(--line);border-radius:10px;min-height:52px}
+.steps li>i{flex:0 0 30px;height:30px;border-radius:15px;font:900 17px/30px system-ui,sans-serif;text-align:center;font-style:normal;background:var(--btn);color:var(--mu)}
+.steps li.ok>i{background:var(--ok);color:#000}.steps li.no{border-color:var(--warn)}.steps li.no>i{background:var(--warn);color:#000}.steps li.now{border-color:var(--arm)}.steps li.now>i{background:var(--arm);color:#fff}
+.steps li .t{flex:1;min-width:0}.steps li button{min-height:44px;padding:6px 12px;font-size:15px}
+.armst{border:3px solid var(--arm);border-radius:12px;padding:10px;margin-top:8px;font-size:19px;font-weight:900;text-align:center}
+.armst.pend{border-color:var(--warn)}.arml{color:var(--arm);font-size:15px;margin-top:2px}.arml b{background:var(--arm);color:#fff;padding:1px 8px;border-radius:8px}.armst .mu{font-weight:400}
+.cls{font-weight:800}.c-ok{color:var(--ok)}.c-open{color:var(--warn)}.c-short{color:var(--bad)}.c-noplug{color:var(--mu)}
 label.ov{margin-top:auto;display:flex;gap:8px;align-items:center;justify-content:center;min-height:48px;border:2px solid var(--line);border-radius:10px;font-size:15px;color:var(--mu)}
 label.ov input{width:24px;height:24px;margin:0;min-height:0}label.ov.on{border-color:var(--info);color:var(--tx)}
 .pass{color:var(--ok)}.FAIL{color:var(--bad);font-weight:800}.skip{color:var(--mu)}
@@ -64,6 +90,10 @@ summary{min-height:52px;padding:14px 12px;font-weight:700;color:var(--mu);text-t
 details>div{padding:0 10px 10px}
 .ev{font:13px ui-monospace,monospace;max-height:380px;overflow:auto;white-space:pre-wrap}
 .prog{height:14px;border-radius:7px;background:#333;overflow:hidden}.prog i{display:block;height:100%;background:var(--info)}
+.dlg{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:16px}
+.dlg.hide{display:none}.dbox{background:#1b1f26;color:#fff;border:2px solid #555;border-radius:14px;padding:18px;max-width:440px;width:100%;font-size:17px;line-height:1.4}
+.dbox .row{margin-top:16px;justify-content:flex-end;gap:10px}.dbox button{min-height:52px;min-width:110px;font-size:17px}
+.dbox #dok{background:#c00;border-color:#c00;color:#fff;font-weight:800}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));z-index:10;background:#222;color:#fff;border:2px solid #666;border-radius:12px;padding:10px 14px;max-width:90vw;font-size:15px}
 .big{font-size:19px;font-weight:800}.mt{margin-top:8px}.lnk{color:var(--info);padding:14px 4px;display:inline-block}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:9px;padding:0 6px;font-size:12px;margin:1px}
@@ -71,7 +101,7 @@ code{font-size:14px}
 </style></head><body>
 <header><div class=t><b id=hn>Fleet</b> <span id=hb class="badge BOOT">...</span><div class=mu id=hsub>connecting…</div></div>
 <button class=sunb id=sun>Sun</button>
-<nav class=tabs id=tabs><button data-t=fleet class=on>Fleet</button><button data-t=mesh>Mesh</button><button data-t=show>Show</button><button data-t=alarms>Alarms<span id=acnt class="cnt hide">0</span></button><button data-t=log>Black box</button><button data-t=node>This node</button><button data-t=set>Settings</button></nav></header>
+<nav class=tabs id=tabs><button data-t=node class=on>Fire</button><button data-t=fleet>Fleet</button><button data-t=mesh>Mesh</button><button data-t=show>Show</button><button data-t=alarms>Alarms<span id=acnt class="cnt hide">0</span></button><button data-t=log>Black box</button><button data-t=set>Settings</button></nav></header>
 <div id=banner class=hide><div class=t id=bt></div><button id=bmute>Mute</button><button id=bview>View</button><button id=back>Ack all</button></div>
 <div id=conn class=hide></div>
 <main>
@@ -82,7 +112,7 @@ code{font-size:14px}
 <div id=lhs class="mu mt hide"></div>
 <div class="mu mt">One password for the whole fleet. STOP works without signing in. Password forgotten: USB <code>resetpw</code> on a node, or factory reset (hold BOOT 10 s within 2 min after power-on).</div></div>
 <div id=app class=hide>
-<section id=t-fleet>
+<section id=t-fleet class=hide>
 <div class=card><div class=row><div class=grow><div class=big id=fsum>…</div><div class=mu id=fwhy></div></div></div>
 <div class="acts mt"><button id=farm class=armb>ARM fleet</button><button id=fself>Self-test all</button><button id=fscan>Continuity all</button><button id=fbat>Battery all</button><button id=fdis>Disarm all</button><button id=fres>Command results</button></div>
 <div id=fmsg class="mu mt"></div></div>
@@ -116,14 +146,25 @@ code{font-size:14px}
 <div id=lmsg class="mu mt"></div></div>
 <div class=card><div class="tw ev" id=llist></div></div>
 </section>
-<section id=t-node class=hide>
-<div class=card><div class=row><div class="grow big" id=nhead></div></div><div class="acts mt">
-<button id=arm class=armb>ARM this node</button><button id=scan>Continuity</button><button id=self>Self-test</button><button id=bat>Battery</button></div>
-<div id=armmsg class="big mt"></div><div class=err id=fault></div></div>
-<div class=card><h2>Channels</h2><div class=mu>green = e-match OK · yellow = plug, match open · red = short · grey = no plug · red frame = will fire when armed. Armed: <b>hold FIRE</b> until it is full.</div><div class="grid mt" id=grid></div></div>
-<div class=card><h2>Sequence (this node)</h2><div class=mu>One cue per line: seconds after start, jack 1-24. The node disarms when the list is done.</div>
+<section id=t-node>
+<div class=card><div class=row><div class="grow big" id=nhead></div></div><div class=err id=fault></div>
+<div id=nban></div><ol class="steps mt" id=steps></ol>
+<div class="tst mt"><button id=scan class=sm>Continuity</button><button id=self class=sm>Self-test</button><button id=bat class=sm>Battery</button></div></div>
+<div class=fire2>
+<div class="card bdc"><div class=row><h2 class=grow>Channels (as on the node)</h2><button id=selok class=sm>All green</button><button id=selclr class=sm>Clear</button></div>
+<div class=mu>LED side up, switch + USB at the top. Tap a jack to select it; the order of the taps is the firing order.</div>
+<div class="board mt" id=board></div>
+<div class="lgd mt"><span><i class="lc g"></i>e-match OK</span><span><i class="lc o"></i>plug, open</span><span><i class="lc r"></i>short / armed: will fire</span><span><i class="lc w"></i>fired</span><span><i class="lc c"></i>override</span><span><i class="lc b"></i>not measured</span><span><i class="lc x"></i>no plug</span></div></div>
+<div class="card pl"><h2>How to fire the selection</h2>
+<div class=seg id=mode><button data-m=0>Together</button><button data-m=1>Chain</button></div>
+<div class="row mt" id=dly><span class=mu>Delay</span><input id=dv type=number inputmode=decimal min=0 step=any class=w90><select id=du><option value=1000>s</option><option value=1>ms</option></select><span class=mu>between channels</span></div>
+<div class="mu mt" id=plant></div><div id=ldn></div></div>
+<div class="card fa"><div class=row><div class="grow big sl" id=selt></div></div><div id=fst></div><div class=mt id=fact></div><div class="mu sl" id=nmsg></div></div>
+</div>
+<details><summary>Channel details (voltage, override)</summary><div><div class=tw id=chd></div><div class="mu mt">Override (disarmed, plugged channel only): fire it although the match reads open, or once more after it fired. One override = one pulse.</div></div></details>
+<details><summary>Cue list as text (this node)</summary><div><div class=mu>One cue per line: seconds after start, jack 1-24. Load while disarmed, Start while armed; the node disarms when the list is done.</div>
 <textarea id=cues placeholder="0 1&#10;2.5 2&#10;5 3"></textarea>
-<div class="acts mt"><button id=ld>Load</button><button id=go class=armb>Start</button><button id=clr>Clear</button></div><div id=sq class="mu mt"></div></div>
+<div class="acts mt"><button id=ld>Load</button><button id=go class=armb>Start</button><button id=clr>Clear</button></div><div id=sq class="mu mt"></div></div></details>
 <details><summary>Battery (loaded test)</summary><div class=kv id=btk></div></details>
 <details><summary>Self-test</summary><div class=kv id=stk></div></details>
 <details><summary>Device</summary><div class=kv id=dev></div></details>
@@ -153,15 +194,22 @@ code{font-size:14px}
 </section>
 </div></main>
 <div id=sheet class="sheet hide"><div id=sbody></div></div>
-<div id=toast class="toast hide"></div>
+<div id=dlg class='dlg hide' role=dialog aria-modal=true><div class=dbox><div id=dmsg></div><div class=row><button id=dno>Cancel</button><button id=dok>OK</button></div></div></div><div id=toast class="toast hide"></div>
 <div class=stopbar><button class=stop id=stop>STOP</button></div>
 <script nonce="%N%">
 'use strict';
 const $=i=>document.getElementById(i),HOLD_MS=900,STALE_MS=3000;
-let csrf='',me=0,F=null,lastF=0,S=null,lastS=0,ws=null,wsOk=false,wsT=0,busyT=0,Fseq=0,wsBusy=false,pT=0,wsT0=0,tab='fleet',pollT=0,sheetN=0,holdEl=null,holdT=0,stopT=0,wl=null,actx=null,lastG='',cmdUntil=0,LOG=[],otaPoll=0,otaFile=null;
+let csrf='',me=0,F=null,lastF=0,S=null,lastS=0,ws=null,wsOk=false,wsT=0,busyT=0,Fseq=0,wsBusy=false,pT=0,wsT0=0,tab='node',pollT=0,sheetN=0,holdEl=null,holdT=0,stopT=0,wl=null,actx=null,lastG='',cmdUntil=0,LOG=[],otaPoll=0,otaFile=null;
 const ackSeen=new Set();
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function buzz(p){try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}}
+// own confirmation dialog instead of the browser's confirm(): ask(text, okLabel) -> Promise<bool>
+// (STOP stays above it; a second ask() cancels an open one; Escape cancels; focus starts on Cancel)
+let askDone=null;
+function ask(m,ok){if(askDone)askDone(false);return new Promise(res=>{let d=$('dlg');$('dmsg').textContent=m;$('dok').textContent=ok||'OK';d.classList.remove('hide');
+let key=e=>{if(e.key=='Escape'){e.preventDefault();done(false)}};
+let done=v=>{d.classList.add('hide');$('dok').onclick=$('dno').onclick=null;document.removeEventListener('keydown',key);askDone=null;res(v)};
+askDone=done;$('dok').onclick=()=>done(true);$('dno').onclick=()=>done(false);document.addEventListener('keydown',key);$('dno').focus()})}
 function toast(m){let t=$('toast');t.textContent=m;t.classList.remove('hide');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.add('hide'),3500)}
 function ago(s){s=Math.round(s);return s<60?s+' s':s<3600?Math.round(s/60)+' min':(s/3600).toFixed(1)+' h'}
 function clock(agoS){let d=new Date(Date.now()-agoS*1000);return d.toLocaleTimeString()}
@@ -261,7 +309,9 @@ if(!ws&&n-wsT>3000&&n>busyT)wsOpen();
 // polling only without a socket, or when an open one stays silent for 8 s (12h: a page that polled while its socket
 // waited for the first record kept a TLS session of its own open, and the node then lacked the heap for that record)
 if(n>busyT&&(!ws||n-Math.max(lastF,wsT0)>8000)&&n-pollT>1000)pollFleet();
-if(tab=='node'&&n-lastS>900&&n>busyT)nodeTick();conn()},500);
+if(tab=='node'&&n-lastS>900&&n>busyT)nodeTick();
+// no answer from this node for 3 s: FIRE / ARM are hidden (a stale view must never be fired from)
+if(tab=='node'&&nOk&&n-nOk>STALE_MS){$('fact').classList.add('hide');if(holdEl&&$('fact').contains(holdEl))holdEnd();$('nmsg').textContent='NO ANSWER from the node for '+Math.round((n-nOk)/1000)+' s: FIRE hidden'}conn()},500);
 function stale(){return !lastF||Date.now()-lastF>STALE_MS}
 function conn(){let c=$('conn');if(Date.now()<busyT){c.textContent='This node already serves 4 live screens: retrying in a few seconds (or join the WiFi of another node)'+(lastF?' — data '+Math.round((Date.now()-lastF)/1000)+' s old':'');c.classList.remove('hide')}else if(lastF&&stale()){c.textContent='NO CONNECTION to the fleet — data '+Math.round((Date.now()-lastF)/1000)+' s old';c.classList.remove('hide')}else c.classList.add('hide');
 $('hsub').textContent=(F?F.ssid+' · ':'')+(wsOk?'live':'polling')+(F&&F.web?' · '+F.web.ws+' live client(s) here':'')}
@@ -297,7 +347,7 @@ function ledEval(L,h,t,g,tn){if(h==0){if((L.f&LF.LF_IDENT_ALL)&&!(Math.floor(g/L
 if(L.f&LF.LF_IDENT)return Math.floor(g/LIH)&1?[0,0,0]:[32,32,32];let m=g%LGRID;for(let q of LFL)if((L.f&q[3])&&m>=q[0]&&m<q[0]+q[1])return q[2];return lpRgb(L.h1,g,L.n,tn)}
 function ledTitle(L){let f=[['LF_SYNC','sync flash'],['LF_MASTER','master flash'],['LF_CLIENT','client connected'],['LF_IDENT','IDENTIFY']].filter(a=>L.f&LF[a[0]]).map(a=>a[1]);return 'head 0: '+(LP[L.h0]||LP[0])[5]+' · head 1: '+(LP[L.h1]||LP[0])[5]+(f.length?' + '+f.join(', '):'')}
 const numT={};
-function ledTick(){if(!F||tab!='fleet')return;let now=Date.now(),g=((F.fleetMs||0)+(now-lastF))>>>0;document.querySelectorAll('[data-led]').forEach(e=>{let x=nodeOf(+e.dataset.led);if(!x||!x.led)return;
+function ledTick(){if(!F||(tab!='fleet'&&tab!='node'))return;let now=Date.now(),g=((F.fleetMs||0)+(now-lastF))>>>0;document.querySelectorAll('[data-led]').forEach(e=>{let x=nodeOf(+e.dataset.led);if(!x||!x.led)return;
 let L={h0:x.led.h0,h1:x.led.h1,f:x.led.f,n:x.num};if(L.h1==LPI.LP_NUMBER){if(!numT[x.num])numT[x.num]=now}else delete numT[x.num];
 let c=ledEval(L,+e.dataset.h,now>>>0,g,numT[x.num]?now-numT[x.num]:0);e.style.background='rgb('+c.map(v=>Math.min(255,v*8)).join(',')+')'})}
 setInterval(ledTick,40);
@@ -307,7 +357,7 @@ if(r.status==202){toast('sent: '+text+' → '+(node=='all'?'all nodes':'#'+node)
 toast('refused: '+(j.error||r.status));return false}
 async function loadCmd(){let r=await jget('/api/cmd');if(!r||!r.j.results)return;let h='<table><tr><th>id</th><th>node</th><th>state</th><th>result</th><th>age</th></tr>';
 r.j.results.slice(0,12).forEach(x=>{h+='<tr><td>'+esc(x.rid)+'</td><td>#'+esc(x.node)+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.msg)+'</td><td>'+ago((x.ageMs||0)/1000)+'</td></tr>'});$('cmdt').innerHTML=h+'</table>'}
-$('farm').onclick=()=>{keepAwake();if(confirm('ARM every present node? Each runs its own checks. Then press BOOT on any node within 30 s.'))cmd('all','arm')};
+$('farm').onclick=()=>{keepAwake();ask('ARM every present node? Each runs its own checks.','ARM').then(k=>{if(k)cmd('all','arm')})};
 $('fself').onclick=()=>cmd('all','selftest');$('fscan').onclick=()=>cmd('all','scan');$('fbat').onclick=()=>cmd('all','batt');
 $('fdis').onclick=()=>cmd('all','disarm');$('fres').onclick=()=>{$('cmdres').classList.toggle('hide');loadCmd()};
 // ---------- node sheet ----------
@@ -325,7 +375,7 @@ h+='<div class="row mt"><span class=mu>Fire jack</span><select id=sfj>'+[...Arra
 h+='<div class="row mt"><input id=snm maxlength=15 placeholder="new name" class=w150><button id=snms>Rename</button></div>'}
 else h+='<div class="mu mt">'+(old?'No connection: commands are off.':'The node is not present: no commands.')+'</div>';
 $('sbody').innerHTML=h;$('sx').onclick=closeSheet;
-$('sbody').querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{let c=b.dataset.c;if(c=='arm'&&!confirm('ARM node #'+x.num+'? Press BOOT on any node within 30 s.'))return;cmd(x.num,c)});
+$('sbody').querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{let c=b.dataset.c;if(c=='arm'){ask('ARM node #'+x.num+'?','ARM').then(k=>{if(k)cmd(x.num,c)});return}cmd(x.num,c)});
 let f=$('sfire');if(f){f.addEventListener('pointerdown',ev=>{ev.preventDefault();holdStart(f,()=>cmd(x.num,'fire '+$('sfj').value))});f.addEventListener('contextmenu',e=>e.preventDefault())}
 let rn=$('snms');if(rn)rn.onclick=()=>{let v=$('snm').value.replace(/[^A-Za-z0-9_-]/g,'_');if(v)cmd(x.num,'name '+v)}}
 function holdStart(el,fn){if(stale())return;keepAwake();holdEnd();holdEl=el;el.classList.add('hold');buzz(20);holdT=setTimeout(()=>{let e=holdEl;holdEnd();if(!e||stale())return;buzz([80,40,80]);fn()},HOLD_MS)}
@@ -380,7 +430,7 @@ if(!(n>=1&&n<=99)||!(j>=1&&j<=24)||!(t>=0&&t<=3600)){err='line '+(i+1)+': "node 
 if(err){$('smsg').textContent=err;return}let ks=Object.keys(per);if(!ks.length){$('smsg').textContent='no cues';return}
 for(let n of ks){if(per[n].length>30){$('smsg').textContent='#'+n+': more than 30 cues';return}if(!nodeOf(n)||nodeOf(n).status!='present'){$('smsg').textContent='#'+n+' is not present';return}}
 let ok=0;for(let n of ks){if(await cmd(+n,'seqload','&cues='+encodeURIComponent(per[n].join('\n'))))ok++}$('smsg').textContent='sent to '+ok+' of '+ks.length+' node(s): '+ks.map(n=>'#'+n+' '+per[n].length+' cue(s)').join(', ')+'. See the command results on the Fleet page.'};
-$('sarm').onclick=$('farm').onclick;$('sgo').onclick=()=>{if(confirm('Start the cue lists on every node? They start together 1.5 s after the master gets the command.'))cmd('all','seq start')};$('sclr').onclick=()=>cmd('all','seq clear');$('sdis').onclick=()=>cmd('all','disarm');
+$('sarm').onclick=$('farm').onclick;$('sgo').onclick=()=>{ask('Start the cue lists on every node? They start together 1.5 s after the master gets the command.','Start').then(k=>{if(k)cmd('all','seq start')})};$('sclr').onclick=()=>cmd('all','seq clear');$('sdis').onclick=()=>cmd('all','disarm');
 // ---------- black box ----------
 async function bbPage(n,from){for(let i=0;i<60;i++){let r=await jget('/api/bb?node='+n+'&from='+from);if(!r)return null;if(r.s==200)return r.j;if(r.s==202||r.s==409){await new Promise(z=>setTimeout(z,r.s==202?250:600));continue}return null}return null}
 $('lget').onclick=async()=>{if(!F)return;let max=+$('lmax').value,ns=F.nodes.filter(x=>x.status=='present');LOG=[];$('llist').textContent='';
@@ -402,9 +452,9 @@ function dl(name,txt,type){let a=document.createElement('a');a.href=URL.createOb
 function stamp(){return new Date().toISOString().replace(/[:T]/g,'-').slice(0,19)}
 $('ljson').onclick=()=>dl('blackbox-'+stamp()+'.json',JSON.stringify({fleet:F&&F.ssid,taken:new Date().toISOString(),records:sorted()},null,1),'application/json');
 $('lcsv').onclick=()=>dl('blackbox-'+stamp()+'.csv','node,seq,uptime_ms,fleet_ms,era,kind,text\n'+sorted().map(r=>[r.node,r.s,r.u,r.f==null?'':r.f,r._era,kindOf(r),'"'+recText(r).replace(/"/g,'""')+'"'].join(',')).join('\n'),'text/csv');
-// ---------- this node (channel grid, hold to fire, sequence) ----------
+// ---------- Fire page (this node): the channels as on the board, select, fire together or as a chain ----------
 async function loadNode(){lastS=Date.now();nFullT=Date.now();let r=await jget('/api/status');if(!r||r.s!=200||r.j.error)return;S=r.j;if(S.csrf)csrf=S.csrf;renderNode(S)}
-// 12i: with the live socket open the page asks every second for the compact status (/api/nstat, ~1.5 kB, over the socket)
+// 12i: with the live socket open the page asks every second for the compact status (/api/nstat, ~1.6 kB, over the socket)
 // and fetches the full one (~9 kB) only on entering the tab, after an action, when the compact status' rev changes
 // (settings, fault texts, self-test, battery, test results, a new event; at most every 2 s) and every 60 s; without a
 // socket it polls /api/status every second as before
@@ -416,30 +466,112 @@ lastS=n;let r=await jget('/api/nstat');if(!r||r.s!=200||!r.j.ch||r.j.error||!S)r
 // a newer rev: keep the full status' static parts, take the live ones, fetch the full one at the next tick
 if(c.rev!==S.rev)nRev=c.rev;
 Object.keys(c).forEach(k=>{if(k!='ch'&&k!='rev')S[k]=c[k]});c.ch.forEach((a,i)=>{if(S.ch[i])NK.forEach((k,x)=>S.ch[i][k]=a[x])});renderNode(S)}finally{nBusy=false}}
-function ncls(c){return c.cls=='noplug'?'no plug':c.cls=='ok'?'OK':c.cls=='open'?'plug, open':c.cls=='short'?'SHORT':'?'}
-function renderNode(s){let armed=s.state=='ARMED',old=Date.now()-lastS>STALE_MS;$('nhead').innerHTML='#'+s.nodeNum+' '+esc(s.name)+' <span class="badge '+s.state+'">'+s.state+'</span> <span class=mu>'+s.vsys+' V</span>';
+// Board view from hw/openfireworks_v2.kicad_pcb, seen from the LED side (B.Cu faces up: the board is turned over about its
+// N-S axis, enclosure/README.md, so KiCad x is mirrored): left column J24..J13 (KiCad x 198.5), right column J12..J1
+// (x 98.5), rows y 61..149 mm at 8 mm from the top (switch / USB) down; each channel LED D1..D24 sits on the inner side
+// of its jack (x 115 / 182); the heads D50 (x 156) and D49 (x 144) sit in the middle at y 79 = beside the third row.
+const NROW=12,HEADROW=2,CLN={ok:'MATCH',open:'OPEN',short:'SHORT',noplug:'no plug',unknown:'not measured'};
+let sel=[],pmode=0,pdel=1,pdu=1000,boardOk=false,actUp=-1,lastSt='',lastFa='',lastCd='',lastLd='',nOk=0;
+function selLoad(){try{let o=JSON.parse(localStorage.getItem('ofw_sel')||'{}');sel=(o.sel||[]).filter((c,i,a)=>c>=0&&c<24&&a.indexOf(c)==i);pmode=o.m?1:0;if(o.d>=0)pdel=o.d;if(o.u==1||o.u==1000)pdu=o.u}catch(e){}}
+function selSave(){try{localStorage.setItem('ofw_sel',JSON.stringify({sel:sel,m:pmode,d:pdel,u:pdu}))}catch(e){}}
+function jk(i,side){return '<button class="jk '+side+'" data-c='+i+'><i class=led></i><span class=tx><b>J'+(i+1)+'</b><span class=cs></span><span class=lr></span></span><em class=ord></em></button>'}
+function boardBuild(){let h='';for(let k=0;k<NROW;k++)h+=jk(23-k,'L')+(k==HEADROW?'<div class=hd><span class=hls><i class=hl data-h=1></i><i class=hl data-h=0></i></span><span>D50 D49</span></div>':'<div></div>')+jk(11-k,'R');$('board').innerHTML=h;boardOk=true}
+// raw LED levels (0..255 before the current cap; 16 = a normal colour) -> screen colour: same hue, at least as bright as
+// a normal LED colour, so a dim one (fired 8, not measured 4) stays dimmer than a normal one
+function ledCss(h){if(!h||h.length<6)return '';let v=[0,2,4].map(i=>parseInt(h.substr(i,2),16)),m=Math.max(...v);if(!m||isNaN(m))return '';let k=255/Math.max(16,m);return 'rgb('+v.map(x=>Math.round(x*k)).join(',')+')'}
+function resTxt(c){return c.res=='ok-bridge'?'bridge open':c.res=='ok'?'pulse ok':c.res=='aborted'?'ABORTED':c.res=='error'?'ERROR':c.res||''}
+function fmtD(ms){return ms>=1000?+(ms/1000).toFixed(3)+' s':Math.round(ms)+' ms'}
+function boardRender(s){if(!boardOk)boardBuild();let armed=s.state=='ARMED',L=s.led||'';
+document.querySelectorAll('#board .hl').forEach(e=>{if(me)e.dataset.led=me});
+s.ch.forEach((c,i)=>{let e=document.querySelector('#board [data-c="'+i+'"]');if(!e)return;let o=sel.indexOf(i),bad=c.res=='aborted'||c.res=='error';
+e.className='jk '+(e.classList.contains('L')?'L':'R')+' s-'+c.cls+(o>=0?' sel':'');
+let cs=e.querySelector('.cs'),lr=e.querySelector('.lr'),st,cc,sub='';
+if(c.fired){st=bad?resTxt(c):'FIRED';cc=bad?'bad':'fired';sub=(bad?'':resTxt(c)+' · ')+(c.fms||0).toFixed(1)+' ms · '+ago(c.firedAgo/1000)}
+else if(armed&&c.elig){st='WILL FIRE';cc='bad';sub=c.ovr?'override':CLN[c.cls]||''}
+else{st=CLN[c.cls]||'?';cc=c.cls;sub=c.ovr?'override set':armed&&c.cls!='noplug'?'will not fire':c.cls=='open'?'no continuity':c.cls=='short'?'check plug / FET':''}
+if(c.fault)sub='! '+c.fault;
+cs.textContent=st;cs.className='cs '+cc;lr.textContent=sub;e.querySelector('.ord').textContent=o>=0?o+1:'';
+let col=ledCss(L.substr(i*6,6)),d=e.querySelector('.led');if(col)d.style.setProperty('--lc',col);else d.style.removeProperty('--lc')})}
+function planOf(){let d=Math.max(0,+pdel||0)*pdu;if(!isFinite(d))d=0;d=Math.round(d);let C=sel.map((c,i)=>[pmode?i*d:0,c]);
+return {text:C.map(x=>(x[0]/1000).toFixed(3)+' '+(x[1]+1)).join('\n'),sig:sel.join(',')+'|'+(pmode&&sel.length>1?d:0),last:C.length?C[C.length-1][0]:0,d:d,n:C.length}}
+function planName(p,a,m){a=a||sel;m=m==null?pmode:m;return a.map(c=>'J'+(c+1)).join(m&&p.d>0&&a.length>1?' → ':' + ')}
+// the cue list this page loaded on the node (kept in the browser: the node only reports how many cues it holds)
+function planRec(s){let r=null;try{r=JSON.parse(localStorage.getItem('ofw_plan')||'null')}catch(e){}if(!r||r.serial!=s.serial||s.uptime<r.up||s.seqN!=r.n)return null;return r}
+function ready(s){return s.state=='SAFE'&&s.st.all=='pass'&&s.vrest>=4.6&&!s.armPending}
+function stepsHtml(s){let ok=[],bad=[],n=s.ch.filter(c=>c.cls=='ok'&&!c.fired).length,vb=s.vrest,B=(t,k)=>'<button data-s='+k+'>'+t+'</button>';
+let chk=(g,t,why,btn)=>g?ok.push('✓ '+t):bad.push('<li class=no><i>!</i><div class=t>'+why+'</div>'+(btn||'')+'</li>');
+if(s.state=='FAULT')bad.push('<li class=no><i>!</i><div class=t><b>FAULT</b>: '+esc(s.fault)+' — switch SW1 off and on again</div></li>');
+chk(vb>=4.6,'battery '+vb+' V',vb<2?'<b>No battery voltage</b>: SW1 on? Batteries in?':'<b>Battery too low to arm</b>: '+vb+' V at rest, needs 4.6 V',B('Test','bat'));
+chk(s.st.all=='pass','self-test','<b>Self-test needed</b>: arming is refused until it passes'+(s.st.all=='FAIL'?' (it FAILED: see Self-test below)':''),B('Run','self'));
+chk(n,n+' e-match'+(n>1?'es':''),'<b>No e-match</b> with continuity: plug one in (its LED turns green)',B('Check','scan'));
+let stg=s.armPending?2:sel.length?1:0,F=['Tap jacks','ARM','press BOOT','hold FIRE'];if(!s.armBtn)F.splice(2,1);
+return (ok.length?'<div class="okl mt">'+ok.join(' · ')+'</div>':'')+bad.join('')+'<div class="flow mt">'+F.map((t,i)=>'<span class="'+(i<stg?'d':i==stg?'c':'')+'">'+(i+1)+' '+t+'</span>').join('<b>›</b>')+'</div>'}
+function fireRender(s){let p=planOf(),armed=s.state=='ARMED',lp=planRec(s),match=!!(lp&&lp.sig==p.sig&&sel.length),h='',st='',tl=armed?Math.max(0,s.armTimeoutS-Math.round(s.armedMs/1000)):0;
+$('selt').textContent=sel.length?planName(p):'No channel selected';
+$('mode').querySelectorAll('button').forEach(b=>b.classList.toggle('on',+b.dataset.m==pmode));$('dly').classList.toggle('hide',!pmode);
+if(document.activeElement!=$('dv'))$('dv').value=pdel;$('du').value=pdu;
+let t=!sel.length?'Tap jacks on the board: one, several together, or several as a chain with a delay.':sel.length==1?'One channel: fires when you hold FIRE.':
+pmode&&p.d>0?sel.length+' channels, one every '+fmtD(p.d)+' in the order tapped (last at '+fmtD(p.last)+').':sel.length+' channels at once: one pulse at a time, about 25 ms apart.';
+if(p.last/1000+5>s.armTimeoutS)t+=' Too long: the node disarms after '+Math.round(s.armTimeoutS/60)+' min armed.';$('plant').textContent=t;
+if(s.state=='FAULT'||s.state=='BOOT')h='<div class=err>'+(s.state=='FAULT'?'FAULT — no firing until SW1 off/on':'starting…')+'</div>';
+else if(s.seqRun){st='<div class=armst>FIRING: cue '+s.seqIdx+' / '+s.seqN+' · '+(s.seqT/1000).toFixed(1)+' s<div class=mu>STOP aborts the rest</div></div>'}
+else if(s.armPending){st='<div class="armst pend">Press BOOT on the node now<div>'+Math.ceil(s.armPendingMs/1000)+' s left</div></div>'}
+if(!armed&&!s.seqRun){let ld=s.seqN&&!s.armPending?'<div class="row mt"><span class="mu grow">'+(lp?'Plan loaded: '+esc(lp.name):'A cue list ('+s.seqN+' cues) is loaded on the node; ARM with a selection replaces it.')+'</span><button data-a=clr class=sm>Clear</button></div>':'';
+if(ld!==lastLd){$('ldn').innerHTML=ld;lastLd=ld}}else if(lastLd){$('ldn').innerHTML='';lastLd=''}
+if(!armed&&!s.seqRun&&!s.armPending&&s.state=='SAFE')h='<button class="armb bigb" data-a=arm'+(ready(s)?'':' disabled')+'>ARM'+(sel.length?' · '+(sel.length==1?'J'+(sel[0]+1):sel.length+' channels'):'')+'</button>';
+if(armed&&!s.seqRun){st='<div class=arml><b>ARMED</b> · auto-disarm in '+Math.floor(tl/60)+':'+('0'+tl%60).slice(-2)+'</div>';
+let el=c=>s.ch[c]&&s.ch[c].elig,no=sel.filter(c=>!el(c)).map(c=>'J'+(c+1));
+if(match&&(sel.length>1||lp.n>1))h=(no.length==sel.length?'<div class=err>None of these will fire ('+no.join(', ')+').</div>':'<button class="firebtn bigb" data-a=seq><span>HOLD TO FIRE '+esc(planName(p))+'</span></button>'+(no.length?'<div class="err mt">will not fire: '+no.join(', ')+'</div>':''))+'<div class=mu>The node disarms when the plan is done.</div>';
+else if(sel.length==1)h=el(sel[0])?'<button class="firebtn bigb" data-a=one><span>HOLD TO FIRE J'+(sel[0]+1)+'</span></button>':'<div class=err>J'+(sel[0]+1)+' will not fire ('+(s.ch[sel[0]].fired?'fired already':CLN[s.ch[sel[0]].cls])+').</div>';
+else if(!sel.length)h='<div class=mu>Tap a jack that shows WILL FIRE, then hold FIRE.'+(lp?' Or take the plan loaded at arming:':'')+'</div>'+(lp?'<button data-a=pick class=mt>Select '+esc(lp.name)+'</button>':'');
+else h='<div class=mu>Several channels fire only as the plan loaded when arming'+(lp?' ('+esc(lp.name)+')':' (none loaded)')+'. For this selection: disarm, then ARM again.</div><div class="acts mt"><button data-a=dis>Disarm</button>'+(lp?'<button data-a=pick>Select the plan</button>':'')+'</div>'}
+if(st!==lastSt){$('fst').innerHTML=st;lastSt=st}
+if(!holdEl&&h!==lastFa){$('fact').innerHTML=h;lastFa=h}
+let e=s.ev&&s.ev[0];$('nmsg').textContent=e&&actUp>=0&&e.t>=actUp?'node: '+e.m:''}
+function renderNode(s){let armed=s.state=='ARMED';nOk=Date.now();$('fact').classList.remove('hide');$('nhead').innerHTML='#'+s.nodeNum+' '+esc(s.name)+' <span class="badge '+s.state+'">'+(s.armPending?'ARM?':s.state)+'</span> <span class=mu>'+s.vsys+' V</span>';
 $('fault').textContent=s.state=='FAULT'?'FAULT: '+s.fault+' — reset the node (SW1 off/on) to clear':'';
-$('arm').disabled=s.state!='SAFE'||s.st.all!='pass';$('arm').textContent=armed?'ARMED — STOP to disarm':'ARM this node';
-$('armmsg').textContent=s.armPending?'Press BOOT on a node now ('+Math.ceil(s.armPendingMs/1000)+' s)':(s.st.all!='pass'?'Arming needs a passed self-test.':armed?'armed '+ago(s.armedMs/1000)+' (auto-disarm '+Math.round(s.armTimeoutS/60)+' min)':'');
-['scan','self','bat'].forEach(i=>$(i).disabled=s.state!='SAFE');
-let g='';s.ch.forEach((c,i)=>{let k=c.fired?'fired':c.cls,cl='ch '+k+(c.elig&&armed?' elig':''),r=c.cls=='ok'||c.cls=='short'?'&lt;0.5 kΩ':(c.r!=null&&c.r>=0?'~'+Math.round(c.r/1000)+' kΩ':'');
-let h='<div class="'+cl+'"><div class=n>J'+(i+1)+'</div><div class="cls c-'+c.cls+'">'+ncls(c)+'</div><div class=mu>'+(c.v!=null&&c.v>=0?c.v.toFixed(2)+' V ':'')+r+'</div>';
-if(c.fired)h+='<div>fired '+ago(c.firedAgo/1000)+' ago, '+c.res+' '+(c.fms||0).toFixed(1)+' ms</div>';if(c.fault)h+='<div class=err>'+esc(c.fault)+'</div>';
-if(armed)h+=c.elig?'<button class=firebtn data-f='+i+'><span>HOLD TO FIRE</span></button>':'<div class=mu>not ready</div>';
-else if(s.state=='SAFE'&&c.cls!='noplug')h+='<label class="ov'+(c.ovr?' on':'')+'"><input type=checkbox data-o='+i+(c.ovr?' checked':'')+'>override</label>';g+=h+'</div>'});
-if(!holdEl&&g!==lastG){$('grid').innerHTML=g;lastG=g}
+let sh=armed||s.seqRun?'':stepsHtml(s);if(sh!==lastCd){$('steps').innerHTML=sh;lastCd=sh}
+$('nban').innerHTML=armed?'<div class=armst>ARMED — select below and hold FIRE. STOP disarms.</div>':'';
+['scan','self','bat'].forEach(i=>$(i).disabled=s.state!='SAFE'||s.armPending);
+boardRender(s);fireRender(s);
+let g='<table><tr><th>jack</th><th>state</th><th>sense</th><th>last pulse</th><th>override</th></tr>';s.ch.forEach((c,i)=>{let r=c.cls=='ok'||c.cls=='short'?'&lt;0.5 kΩ':(c.r!=null&&c.r>=0?'~'+Math.round(c.r/1000)+' kΩ':'');
+g+='<tr><td><b>J'+(i+1)+'</b></td><td class="cls c-'+c.cls+'">'+(CLN[c.cls]||'?')+(c.fault?'<div class=err>'+esc(c.fault)+'</div>':'')+'</td><td>'+(c.v!=null&&c.v>=0?c.v.toFixed(2)+' V ':'')+r+'</td><td>'+(c.fired?resTxt(c)+' '+(c.fms||0).toFixed(1)+' ms, '+ago(c.firedAgo/1000)+' ago':'-')+'</td><td>'+
+(s.state=='SAFE'&&c.cls!='noplug'?'<label class="ov'+(c.ovr?' on':'')+'"><input type=checkbox data-o='+i+(c.ovr?' checked':'')+'>override</label>':c.ovr?'on':'-')+'</td></tr>'});g+='</table>';
+if(g!==lastG&&!(document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.o!=null)){$('chd').innerHTML=g;lastG=g}
 kv('dev',[['VSYS now / rest',s.vsys+' / '+s.vrest+' V'],['VFIRE',s.vfire+' V'],['V5_LED (estimate)',s.v5led+' V'],['Chip temp',s.temp==null?'-':s.temp+' °C'],['FW_ARM / FW_OE',s.fwArm+' / '+s.fwOe],['OE readback',s.oeRb],['BOOT confirm',s.armBtn?'needed for web arming':'OFF'],
 ['Pulse',s.pulse+' ms'],['WiFi clients',s.clients+(s.clients?' (weakest '+s.rssiMin+' dBm)':'')],['Uptime',ago(s.uptime/1000)],['Watchdog',s.wdt+' ms'],['Chain latched','0x'+s.latched],['Serial',esc(s.serial)],['Firmware',esc(s.fw+' '+s.variant+' '+s.build+' '+s.slot)]]);
 kv('stk',Object.keys(s.st).filter(k=>k!='at').map(k=>[k,'<b class="'+s.st[k]+'">'+s.st[k]+'</b>']));let B=s.batt;kv('btk',[['result','<b class="'+B.ok+'">'+B.ok+'</b>'],['rest',B.rest+' V'],['under load',B.load+' V @ '+B.loadMa+' mA'],['R internal',B.r+' Ω'],['predicted fire current',B.ipred+' A (min 1.2)']]);
 $('sq').textContent=s.seqRun?'running: cue '+s.seqIdx+'/'+s.seqN+' at '+(s.seqT/1000).toFixed(1)+' s':s.seqN?s.seqN+' cue(s) loaded':'no cues loaded';$('go').disabled=!armed||s.seqRun||!s.seqN;$('ld').disabled=armed||s.seqRun;
 $('ev').textContent=s.ev.map(e=>'['+(e.t/1000).toFixed(1)+'] '+e.m).join('\n');if(document.activeElement!=$('pl'))$('pl').value=s.pulse;$('bth').classList.toggle('hide',!s.birthUnknown)}
-$('grid').addEventListener('pointerdown',ev=>{let e=ev.target.closest('[data-f]');if(!e)return;ev.preventDefault();holdStart(e,()=>post('/api/fire','ch='+e.dataset.f).then(loadNode))});
-$('grid').addEventListener('contextmenu',ev=>ev.preventDefault());
-$('grid').addEventListener('change',ev=>{let e=ev.target;if(!e.dataset||e.dataset.o==null)return;if(e.checked&&!confirm('Override J'+(+e.dataset.o+1)+': fire it even without plug/continuity OK, or again after it fired?')){e.checked=false;return}post('/api/override','ch='+e.dataset.o+'&on='+(e.checked?1:0)).then(loadNode)});
-$('arm').onclick=()=>{keepAwake();if(confirm('ARM this node? Firing becomes possible. '+(S&&S.armBtn?'Press BOOT on a node within 30 s.':'')))post('/api/arm').then(loadNode)};
-$('scan').onclick=()=>post('/api/scan');$('self').onclick=()=>post('/api/selftest');$('bat').onclick=()=>post('/api/batt');
-$('ld').onclick=async()=>{let r=await post('/api/seq','cues='+encodeURIComponent($('cues').value));if(!r)return;let j=await r.json();$('sq').textContent=j.ok?j.n+' cue(s) loaded':'error: '+j.error};
-$('go').onclick=()=>{if(confirm('Start the sequence now?'))post('/api/seqstart').then(loadNode)};$('clr').onclick=()=>post('/api/seqclear');
+function act(){actUp=S?S.uptime:-1;lastFa='';setTimeout(loadNode,400)}
+function nRe(){if(S)renderNode(S)}
+$('board').addEventListener('click',ev=>{let e=ev.target.closest('[data-c]');if(!e||!S)return;let i=+e.dataset.c,o=sel.indexOf(i);
+if(o>=0)sel.splice(o,1);else{if(S.ch[i].cls=='noplug'&&!S.ch[i].ovr){toast('J'+(i+1)+': no plug');return}sel.push(i);buzz(15)}selSave();nRe()});
+$('board').addEventListener('contextmenu',ev=>ev.preventDefault());
+$('selclr').onclick=()=>{sel=[];selSave();nRe()};
+$('selok').onclick=()=>{if(!S)return;let a=S.state=='ARMED';S.ch.forEach((c,i)=>{if((a?c.elig:c.cls=='ok'&&!c.fired)&&sel.indexOf(i)<0)sel.push(i)});selSave();nRe()};
+$('mode').addEventListener('click',ev=>{let b=ev.target.closest('[data-m]');if(!b)return;pmode=+b.dataset.m;selSave();nRe()});
+$('dv').oninput=()=>{let v=parseFloat($('dv').value);if(v>=0){pdel=v;selSave();nRe()}};$('du').onchange=()=>{pdu=+$('du').value;selSave();nRe()};
+$('steps').addEventListener('click',ev=>{let b=ev.target.closest('[data-s]');if(b){post(b.dataset.s=='self'?'/api/selftest':'/api/scan');act()}});
+async function armNow(){if(!S||!ready(S))return;keepAwake();let p=planOf(),nm=planName(p);
+if(p.last/1000+5>S.armTimeoutS){toast('The chain is longer than the arm time ('+Math.round(S.armTimeoutS/60)+' min)');return}
+if(!await ask('ARM node #'+S.nodeNum+'? '+(sel.length?'Plan: '+nm+(sel.length>1?(pmode&&p.d>0?', '+fmtD(p.d)+' apart':', together'):'')+'.':'No plan: you fire one channel at a time.')+(S.armBtn?' Then press BOOT on the node within 30 s.':''),'ARM'))return;
+if(sel.length>1){let r=await post('/api/seq','cues='+encodeURIComponent(p.text));if(!r)return;let j={};try{j=await r.json()}catch(e){}
+if(!j.ok){toast('plan refused: '+(j.error||r.status));return}
+try{localStorage.setItem('ofw_plan',JSON.stringify({sig:p.sig,n:p.n,serial:S.serial,up:S.uptime,name:nm,sel:sel.slice(),m:pmode,d:pdel,u:pdu}))}catch(e){}}
+await post('/api/arm');act()}
+$('ldn').addEventListener('click',ev=>{let b=ev.target.closest('[data-a=clr]');if(b){post('/api/seqclear');try{localStorage.removeItem('ofw_plan')}catch(e){}act()}});
+$('fact').addEventListener('click',ev=>{let b=ev.target.closest('[data-a]');if(!b||!S)return;let a=b.dataset.a;
+if(a=='arm')armNow();else if(a=='clr'){post('/api/seqclear');try{localStorage.removeItem('ofw_plan')}catch(e){}act()}
+else if(a=='dis'){cmd(me,'disarm');act()}else if(a=='pick'){let lp=planRec(S);if(lp){sel=lp.sel.slice();pmode=lp.m;pdel=lp.d;pdu=lp.u;selSave();nRe()}}});
+$('fact').addEventListener('pointerdown',ev=>{let e=ev.target.closest('[data-a=seq],[data-a=one]');if(!e)return;ev.preventDefault();
+holdStart(e,()=>{if(e.dataset.a=='seq')post('/api/seqstart').then(act);else if(sel.length==1)post('/api/fire','ch='+sel[0]).then(act)})});
+$('fact').addEventListener('contextmenu',ev=>ev.preventDefault());
+$('chd').addEventListener('change',ev=>{let e=ev.target;if(!e.dataset||e.dataset.o==null)return;let go=()=>post('/api/override','ch='+e.dataset.o+'&on='+(e.checked?1:0)).then(act);if(e.checked){ask('Override J'+(+e.dataset.o+1)+': fire it even without plug/continuity OK, or again after it fired?','Override').then(k=>{if(k)go();else e.checked=false});return}go()});
+$('scan').onclick=()=>{post('/api/scan');act()};$('self').onclick=()=>{post('/api/selftest');act()};$('bat').onclick=()=>{post('/api/batt');act()};
+$('ld').onclick=async()=>{let r=await post('/api/seq','cues='+encodeURIComponent($('cues').value));if(!r)return;let j=await r.json();try{localStorage.removeItem('ofw_plan')}catch(e){}$('sq').textContent=j.ok?j.n+' cue(s) loaded':'error: '+j.error};
+$('go').onclick=()=>{ask('Start the sequence now?','Start').then(k=>{if(k)post('/api/seqstart').then(act)})};$('clr').onclick=()=>{post('/api/seqclear');act()};
+selLoad();
 // ---------- settings ----------
 function renderSet(){let act=F.nodes.filter(x=>x.status!='removed'&&x.status!='never'),sel=$('rnum'),v=sel.value;
 sel.innerHTML=act.filter(x=>x.num!=F.master).map(x=>'<option value='+x.num+'>#'+x.num+' '+esc(x.name)+'</option>').join('');if(v)sel.value=v;
@@ -468,8 +600,8 @@ let s=j.restartInMs>0?Math.round(j.restartInMs/1000):0;
 $('rotmsg').innerHTML=(s?'The nodes restart their WiFi in about '+s+' s. ':'The nodes restart their WiFi now. ')+'Then this phone / PC loses the connection once:<br>1. Join <b>'+esc(j.ssid)+'</b> again with the new password (scan the QR code with another phone, or type it; the old password no longer works).<br>2. Open <b>https://192.168.4.1/</b> and accept the <b>new certificate</b> once (the old one is no longer used).<br>3. Sign in again (same admin password)'+(rotNp?', then set the <b>new admin password</b> (this page asks for it).':'.')+'<br>4. On this phone / PC: forget the old saved WiFi password and remove an exception you added for the old certificate; never accept a certificate warning for the old one again.<br>Write the WiFi password down now: it is shown only here (and by USB <code>wifi</code> on a node).';
 $('rmsg').textContent='rotation done on this node';rotC='';window.scrollTo(0,0)}
 $('rotx').onclick=()=>$('rot').classList.add('hide');
-$('rgo').onclick=async()=>{let n=$('rnum').value;if(!n)return;let b=rotBody();if(!b)return;if(!confirm('Remove node #'+n+'? It forgets the fleet (factory reset). The fleet key, WiFi password and certificate change: every phone / PC reconnects once.'))return;rotStart('/api/remove','num='+n+'&'+b,'removing #'+n,1)};
-$('rk').onclick=async()=>{let a=$('rka').checked,b=rotBody();if(!b)return;if(!confirm(a?'Rotate the fleet key, WiFi password and certificate now? Every phone / PC reconnects once and signs in again.':'Rotate the fleet key now? Everyone signs in again.'))return;rotStart('/api/rekey',b+(a?'&access=1':''),'key rotation',a)};
+$('rgo').onclick=async()=>{let n=$('rnum').value;if(!n)return;let b=rotBody();if(!b)return;if(!await ask('Remove node #'+n+'? It forgets the fleet (factory reset). The fleet key, WiFi password and certificate change: every phone / PC reconnects once.'))return;rotStart('/api/remove','num='+n+'&'+b,'removing #'+n,1)};
+$('rk').onclick=async()=>{let a=$('rka').checked,b=rotBody();if(!b)return;if(!await ask(a?'Rotate the fleet key, WiFi password and certificate now? Every phone / PC reconnects once and signs in again.':'Rotate the fleet key now? Everyone signs in again.'))return;rotStart('/api/rekey',b+(a?'&access=1':''),'key rotation',a)};
 $('pwc').onclick=async()=>{let r=await post('/api/passwd','old='+encodeURIComponent($('op').value)+'&new='+encodeURIComponent($('np').value));$('pwm').textContent=r&&r.ok?'changed':'failed';$('op').value=$('np').value='';if(r&&r.ok)try{localStorage.removeItem('ofwPwAfter')}catch(e){}};
 $('pls').onclick=()=>post('/api/pulse','ms10='+Math.round(parseFloat($('pl').value)*10));$('bth').onclick=()=>post('/api/birthtime','epochMs='+Date.now());
 $('lo').onclick=async()=>{await post('/api/logout');wsClose();show(0)};
@@ -478,7 +610,7 @@ if(target)x.setRequestHeader('X-Fleet-Target',target);if(via)x.setRequestHeader(
 x.upload.onprogress=e=>{if(e.lengthComputable){$('oprog').style.width=(e.loaded/e.total*100).toFixed(0)+'%';$('omsg').textContent='upload '+(e.loaded/e.total*100).toFixed(0)+'% (then this node checks the signature)'}};
 x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}$('omsg').textContent=x.status==202?'signature ok: '+(target?'sending to #'+target+(via?' via #'+via:''):'sending to the fleet')+'…':'refused: '+(j.error||x.status);if(x.status==202){otaPoll=Date.now()+600000;otaStatus()}};
 x.onerror=()=>$('omsg').textContent='upload failed (connection)';x.send(f)}
-$('oall').onclick=()=>{if(confirm('Update the whole fleet with '+(($('ofile').files[0]||{}).name||'?')+'?'))upload(0,0)};
+$('oall').onclick=()=>{ask('Update the whole fleet with '+(($('ofile').files[0]||{}).name||'?')+'?','Update').then(k=>{if(k)upload(0,0)})};
 async function otaStatus(){if(Date.now()>otaPoll)return;let r=await jget('/api/ota/status');if(r&&r.j.ota){let o=r.j.ota.origin,h='<table><tr><th>node</th><th>state</th><th>chunks</th><th>error</th></tr>';
 (o.peers||[]).forEach(p=>{h+='<tr><td>#'+p.num+'</td><td>'+esc(p.state)+'</td><td>'+p.have+' / '+o.chunks+'</td><td>'+esc(p.err||(p.ageMs>20000?'silent':''))+'</td></tr>'});$('otab').innerHTML=h+'</table>';
 $('omsg').textContent=o.phase+': '+o.msg+' ('+Math.round((o.elapsedMs||0)/1000)+' s, '+o.framesSent+' frames, round '+o.round+')';let have=(o.peers||[]).reduce((a,p)=>a+Math.min(p.have,o.chunks),0),all=(o.peers||[]).length*o.chunks;if(all)$('oprog').style.width=(have/all*100).toFixed(0)+'%';
@@ -489,7 +621,7 @@ if(!bad.length&&!lf.length){if(!$('otab').dataset.keep)$('otab').innerHTML='<div
 let rows=bad.map(x=>{let l=x.link||{},via=l.hops>1?l.via:0;return '<tr><td>#'+x.num+'</td><td>'+esc(x.build)+'</td><td><button data-ot='+x.num+' data-ov='+via+'>'+(via?'Update via #'+via:'Update this node')+'</button></td></tr>'});
 lf.forEach(f=>{let x=nodeOf(f.num);rows.push('<tr><td>#'+f.num+'</td><td class=err>not updated: '+esc(f.why)+(f.err?' ('+esc(f.err)+')':'')+', '+f.have+' / '+L.chunks+' chunks'+(x&&x.status!='present'?' · '+esc(x.status):'')+'</td><td><button data-ot='+f.num+' data-ov=0>Update this node</button></td></tr>')});
 $('otab').innerHTML='<table><tr><th>node</th><th>build / last fleet update</th><th>repair</th></tr>'+rows.join('')+'</table><div class=mu>Left out by the fleet update (weak link to the origin, or not present). Sends the chosen file again to that node only'+(bad.some(x=>(x.link||{}).hops>1)?', through the node it is routed by':'')+'.</div>'}
-$('otab').addEventListener('click',e=>{let b=e.target.closest('[data-ot]');if(!b)return;let t=+b.dataset.ot,v=+b.dataset.ov;if(confirm('Update #'+t+(v?' via #'+v:'')+' with '+((($('ofile').files[0]||otaFile)||{}).name||'?')+'?'))upload(t,v)});
+$('otab').addEventListener('click',e=>{let b=e.target.closest('[data-ot]');if(!b)return;let t=+b.dataset.ot,v=+b.dataset.ov;ask('Update #'+t+(v?' via #'+v:'')+' with '+((($('ofile').files[0]||otaFile)||{}).name||'?')+'?','Update').then(k=>{if(k)upload(t,v)})});
 // ---------- radio channel + hotspot (phase 6b) ----------
 function dbm(v){return v==null||v<=-128?'none':v+' dBm'}
 function hsText(h){if(!h||!h.set)return 'none';let t=esc(h.ssid)+': '+esc(h.state);if(h.ip)t+=' — <a class=lnk href="https://'+esc(h.ip)+'/">https://'+esc(h.ip)+'/</a> (channel '+h.ch+', '+h.rssi+' dBm)';if(h.byMaster)t+=' · master #'+h.byMaster;return t}
@@ -510,13 +642,13 @@ function renderHs(){let h=(F.radio||{}).hs||{},ip=hsStored();kv('hsk',[['Hotspot
 ['Saved in this browser',ip?'<a class=lnk href="https://'+esc(ip)+'/">https://'+esc(ip)+'/</a>':'-'],['Fleet channel',F.radio?F.radio.ch:'-']])}
 function loginHs(){let ip=hsStored(),e=$('lhs');if(ip&&location.hostname!=ip){e.innerHTML='On the phone hotspot: <a class=lnk href="https://'+esc(ip)+'/">https://'+esc(ip)+'/</a> or <a class=lnk href="https://nodes.local/">https://nodes.local/</a>';e.classList.remove('hide')}else e.classList.add('hide')}
 $('chev').onclick=async()=>{$('chmsg').textContent='asking the master…';let r=await post('/api/channel','');if(!r)return;let j={};try{j=await r.json()}catch(e){}$('chmsg').textContent=r.status==202?'evaluation started: every node scans for ~3 s (the mesh keeps running)':'refused: '+(j.error||r.status)};
-$('chgo').onclick=async()=>{let c=$('chsel').value;if(!confirm('Move the whole fleet to channel '+c+'? Every node switches in 3 s; phones / PCs reconnect once.'))return;let r=await post('/api/channel','ch='+c);if(!r)return;let j={};try{j=await r.json()}catch(e){}$('chmsg').textContent=r.status==202?'requested: the master announces the switch (not while live, not while the hotspot holds the channel)':'refused: '+(j.error||r.status)};
+$('chgo').onclick=async()=>{let c=$('chsel').value;if(!await ask('Move the whole fleet to channel '+c+'? Every node switches in 3 s; phones / PCs reconnect once.'))return;let r=await post('/api/channel','ch='+c);if(!r)return;let j={};try{j=await r.json()}catch(e){}$('chmsg').textContent=r.status==202?'requested: the master announces the switch (not while live, not while the hotspot holds the channel)':'refused: '+(j.error||r.status)};
 $('hsset').onclick=async()=>{let ss=$('hss').value,pw=$('hsp').value;if(!ss||ss.length>32){$('hsm').textContent='name: 1 to 32 characters';return}if(pw&&(pw.length<8||pw.length>63)){$('hsm').textContent='password: empty (open network) or 8 to 63 characters';return}
 let r=await post('/api/hotspot','ssid='+encodeURIComponent(ss)+'&pass='+encodeURIComponent(pw));$('hsp').value='';if(!r)return;let j={};try{j=await r.json()}catch(e){}$('hsm').textContent=r.ok?'saved: the master looks for it':'refused: '+(j.error||r.status);if(r.ok)$('hss').value=''};
-$('hsclr').onclick=async()=>{if(!confirm('Clear the hotspot? The master leaves it; the fleet stays on its channel.'))return;let r=await post('/api/hotspot','clear=1');if(!r)return;$('hsm').textContent=r.ok?'cleared':'refused';try{localStorage.removeItem('ofwHsIp')}catch(e){}};
+$('hsclr').onclick=async()=>{if(!await ask('Clear the hotspot? The master leaves it; the fleet stays on its channel.'))return;let r=await post('/api/hotspot','clear=1');if(!r)return;$('hsm').textContent=r.ok?'cleared':'refused';try{localStorage.removeItem('ofwHsIp')}catch(e){}};
 // ---------- navigation, STOP, login, theme ----------
 function go(t){tab=t;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));document.querySelectorAll('main section').forEach(s=>s.classList.toggle('hide',s.id!='t-'+t));
-try{localStorage.setItem('ofw_tab',t)}catch(e){}if(F)onFleet(F);if(t=='node')loadNode();window.scrollTo(0,0)}
+try{localStorage.setItem('ofw_tab2',t)}catch(e){}if(F)onFleet(F);if(t=='node')loadNode();window.scrollTo(0,0)}
 $('tabs').addEventListener('click',e=>{let b=e.target.closest('[data-t]');if(b)go(b.dataset.t)});
 function stop(){if(Date.now()-stopT<400)return;stopT=Date.now();buzz([120,60,120]);holdEnd();if(ws&&ws.readyState==1)try{ws.send('s')}catch(e){}fetch('/api/stop',{method:'POST'}).then(()=>toast('STOP sent to every node'),()=>toast(ws?'STOP sent over the live link':'STOP: no connection!'))}
 $('stop').addEventListener('pointerdown',ev=>{ev.preventDefault();stop()});$('stop').onclick=stop;
@@ -526,5 +658,5 @@ $('lb').onclick=async()=>{let r;try{r=await fetch('/api/login',{method:'POST',he
 if(r.ok){$('le').textContent='';start()}else $('le').textContent=r.status==429?'Too many attempts - wait':r.status==503?'The fleet clock is not ready yet - try again in a few seconds':'Wrong password'};
 $('pw').onkeydown=e=>{if(e.key=='Enter')$('lb').onclick()};
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'){keepAwake();if(!ws)wsOpen()}else holdEnd()});
-(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else{show(0);loginHs()}try{let t=localStorage.getItem('ofw_tab');if(t&&$('t-'+t))go(t)}catch(e){}})();
+(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else{show(0);loginHs()}let t='node';try{t=localStorage.getItem('ofw_tab2')||t}catch(e){}go($('t-'+t)?t:'node')})();
 </script></body></html>

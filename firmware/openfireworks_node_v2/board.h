@@ -95,12 +95,20 @@ static const uint32_t ADC_AVG_MS        = 2;      // averaging window for one mu
 
 static const float VFIRE_DEAD_V        = 0.30f;   // "rail dead" (disarmed, T0, after disarm)
 static const float VFIRE_HOT_ALARM_V   = 0.50f;   // disarmed + VFIRE above this for 50 ms -> FAULT
+// Continuity current lifts a dead rail: with the mux on a channel that has a plug, ~20 uA flow from +3V3 through
+// R16 100k, the 47k tap, CHn and the e-match (or, plug with open match, the 100k plug-detect path) INTO VFIRE and
+// out through R2 47k || 320k: 3.3 V * 41.2k / (147k + 41.2k) = 0.72 V (measured 0.77 V, board 1, 2026-12-07).
+// Only while such a channel is (or was, VFIRE_LIFT_HOLD_US ago) selected, the dead/hot limits are raised by this.
+// A live rail sits at VSYS (>= 4.6 V to arm), so it stays far above the raised limits.
+static const float VFIRE_SENSE_LIFT_V  = 0.85f;
+static const uint32_t VFIRE_LIFT_HOLD_US = 100000;
+static const float VFIRE_STREAM_ALLOW_MAX_V = 0.30f;  // cap of the LED-stream VSYS-step allowance (stream_allow_v)
 static const float VSYS_PRESENT_V      = 2.00f;   // below: VSYS dead (USB only, SW1 off)
 static const float ARM_MIN_REST_V      = 4.60f;   // refuse to arm below this resting VSYS
-static const float REST_DISARM_V       = 4.00f;   // filtered (>= 100 ms) resting VSYS below: disarm
-static const float VSYS_LOSS_V         = 3.50f;   // outside a pulse: below this for > 2 ms -> disarm
+static const float REST_DISARM_V       = 4.00f;   // filtered (>= 100 ms) resting VSYS below: anomaly event (field policy)
+static const float VSYS_LOSS_V         = 3.50f;   // outside a pulse: below this for > 2 ms -> anomaly event
 static const uint32_t VSYS_LOSS_US     = 2000;
-static const uint32_t POST_PULSE_HOLDOFF_US = 20000;  // no VSYS-loss disarm within 20 ms after a pulse
+static const uint32_t POST_PULSE_HOLDOFF_US = 20000;  // no VSYS-loss/ratio event within 20 ms after a pulse
 static const float LOW_REST_FOR_8MS_V  = 5.00f;   // resting VSYS below this: pulse clamp 8 ms
 static const uint32_t FIRE_MAX_US      = 15000;   // hard clamp of the RMT one-shot
 static const uint32_t FIRE_MAX_LOW_US  = 8000;
@@ -111,14 +119,22 @@ static const uint32_t ARM_RAMP_CHECK_US = 1500;   // VFIRE >= 0.5 x VSYS at 1.5 
 static const float ARM_RAMP_MIN_RATIO  = 0.50f;
 static const uint32_t ARM_FINAL_US     = 25000;   // VFIRE >= 0.9 x VSYS after >= 25 ms
 static const float ARM_FINAL_MIN_RATIO = 0.90f;
-static const float ARMED_MIN_RATIO     = 0.80f;   // while armed, outside pulses: rail collapsed -> disarm
+static const float ARMED_MIN_RATIO     = 0.80f;   // while armed, outside pulses: rail collapsed -> anomaly event
 static const uint32_t DISARM_TIMEOUT_US = 20000;  // VFIRE < 0.3 V within 20 ms after FW_ARM low
 static const uint32_t OE_RB_TIMEOUT_US = 10;      // OE_RB follows FW_OE within 10 us
 static const uint32_t OE_OFF_WAIT_US   = 5;       // zeros latched with FW_OE on, wait >= 5 us, then off
 static const uint32_t ARM_TIMEOUT_MS = OFW_BENCH ? 120000u : 1800000u;  // auto-disarm: bench 2 min, show 30 min
 static const uint32_t ARM_BUTTON_WINDOW_MS = 30000;  // web arm request: press BOOT within 30 s
 static const uint32_t MONITOR_SWEEP_MS = 1000;       // disarmed live continuity sweep period
-static const uint32_t ADC_STALL_MS = 50;             // no new ADC frame for 50 ms -> FAULT
+static const uint32_t ADC_STALL_MS = 50;             // no new ADC frame for 50 ms -> restart the conversion + event
+// Measured on board 1 (2026-12-08): in 5 of 15 boots the ADC1 continuous conversion stops for good while the radio
+// starts (~0.16, 2.04, 6.55 or 8.08 s after boot; frames frozen). Same rate (8 of 25) with our temperature sensor
+// driver not installed, so it is the radio PHY itself (ESP-IDF #12749: PHY calibration vs. ADC continuous). A gap of
+// ADC_STALL_MS restarts the conversion (at most once per ADC_RESTART_GAP_MS) in every state; disarmed a single stop
+// is a console line only, armed it is an anomaly event; never a disarm or FAULT.
+static const uint32_t ADC_RESTART_GAP_MS = 200;
+static const int ADC_RESTART_MAX = 3;                 // more restart requests than this within ...
+static const uint32_t ADC_RESTART_WINDOW_MS = 10000;  // ... this window -> anomaly event (any state)
 
 // Loaded-battery check: predicted fire current into 1.5 Ohm e-match + 1 Ohm lead + board copper.
 static const float FIRE_LOAD_OHM       = 1.5f + 1.0f;

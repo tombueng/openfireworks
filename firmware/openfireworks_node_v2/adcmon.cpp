@@ -1,6 +1,7 @@
 // ADC1 continuous sampling with per-frame means, timestamps, accumulators and peak tracking.
 #include <Arduino.h>
 #include "adcmon.h"
+#include "olog.h"
 #include "board.h"
 
 #include "esp_adc/adc_continuous.h"
@@ -65,7 +66,7 @@ static bool on_frame(adc_continuous_handle_t h, const adc_continuous_evt_data_t 
     return false;
 }
 
-bool adc_start(void)
+static bool adc_start_impl(void)
 {
     adc_continuous_handle_cfg_t hc = {};
     hc.max_store_buf_size = FRAME_BYTES * 8;
@@ -104,6 +105,45 @@ bool adc_start(void)
     s_running = true;
     return true;
 }
+
+// The driver's ADC lock is a FreeRTOS mutex taken in adc_continuous_start() and given back in adc_continuous_stop():
+// both must run in the same task. This small task owns the conversion: it starts it (for adc_start) and restarts it
+// on request (a radio PHY init stops the conversion on this chip, measured 2026-12-07; see board.h ADC_STALL_MS).
+static TaskHandle_t s_adc_th = nullptr;
+static SemaphoreHandle_t s_started = nullptr;
+static volatile bool s_start_ok = false;
+static volatile uint32_t s_restarts = 0;
+
+static void adc_task(void *)
+{
+    s_start_ok = adc_start_impl();
+    xSemaphoreGive(s_started);
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (!s_h || !s_start_ok) continue;  // never restart a handle whose first setup failed
+        adc_continuous_stop(s_h);  // (fails harmlessly if the driver already considers itself stopped)
+        s_running = adc_continuous_start(s_h) == ESP_OK;
+        s_restarts = s_restarts + 1;
+        olog("ADC conversion restarted (%s)\n", s_running ? "ok" : "FAILED");
+    }
+}
+
+bool adc_start(void)
+{
+    if (s_adc_th) return s_running;
+    s_started = xSemaphoreCreateBinary();
+    if (!s_started) return false;
+    // just below the safety task (configMAX_PRIORITIES - 1): a restart must not wait behind WiFi/mesh work
+    if (xTaskCreate(adc_task, "adc", 3072, nullptr, configMAX_PRIORITIES - 2, &s_adc_th) != pdPASS) return false;
+    if (xSemaphoreTake(s_started, pdMS_TO_TICKS(500)) != pdTRUE) return false;
+    return s_start_ok;
+}
+
+void adc_request_restart(void)
+{
+    if (s_adc_th) xTaskNotifyGive(s_adc_th);
+}
+uint32_t adc_restart_count(void) { return s_restarts; }
 
 bool adc_running(void) { return s_running; }
 uint32_t adc_frame_us(void) { return FRAME_US; }

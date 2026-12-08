@@ -212,7 +212,7 @@ function styleObject(g, kind){
       o.material = (kind==='base')?matBase:matLid; o.castShadow=o.receiveShadow=true;
       try{ const ls = new THREE.LineSegments(new THREE.EdgesGeometry(o.geometry, 24), edgeMat); ls.visible=false; o.add(ls); caseEdges.push(ls); }catch(e){}
     }
-    else if(kind==='antenna'){ o.castShadow=true; o.receiveShadow=true; (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{ if(m){ m.roughness=0.55; reg(m);} }); }
+    else if(kind==='antenna' || kind==='screws'){ o.castShadow=true; o.receiveShadow=true; (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{ if(m){ m.roughness=0.55; reg(m);} }); }
     else if(kind==='pcb'){ o.castShadow=false; o.receiveShadow=true;   // closed case: the lid shades the board, only the LEDs light it
       (Array.isArray(o.material)?o.material:[o.material]).forEach(reg); }
   });
@@ -325,7 +325,7 @@ const root = new THREE.Group(); scene.add(root);
 let explodeDir = 1, modelSize = 120, homeCam = null;
 const loader = new GLTFLoader();
 loader.setRequestHeader({'Cache-Control':'no-cache'});   // always revalidate: the GLBs are regenerated in place
-const files = [['base','base'],['lid','lid'],['windows','windows'],['leds','leds'],['pcb','pcb'],['antenna','antenna']];
+const files = [['base','base'],['lid','lid'],['windows','windows'],['leds','leds'],['pcb','pcb'],['antenna','antenna'],['screws','screws']];
 let pending = files.length;
 for(const [file, kind] of files){
   loader.load(file+'.glb', (gltf)=>{

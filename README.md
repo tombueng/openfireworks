@@ -177,9 +177,10 @@ uptime (no real-time clock; the phone can set a birth time once), and no per-cha
 
 ## Enclosure
 
-A two-part snap-fit clamshell (PETG), generated with build123d from the board's own 3D model: jack half-holes
-in both halves, 26 frosted clear window plugs printed with the second extruder **beside** the lid, print-in-place
-release buttons, SMA antenna port. Printing: [`enclosure/print/PRINT_SETTINGS.md`](enclosure/print/PRINT_SETTINGS.md)
+A two-part clamshell (PETG, 104 × 134 × 30 mm), generated with build123d from the board's own 3D model: jack
+half-holes in both halves, 26 frosted clear window plugs printed with the second extruder **beside** the lid, SMA
+antenna port, closed by **4 × M4 × 16 socket-head screws from below** (M4 × 14 … 22 fit) into thick towers in the lid (thread formed in
+the plastic; can be drilled out for M4 heat-set inserts). Printing: [`enclosure/print/PRINT_SETTINGS.md`](enclosure/print/PRINT_SETTINGS.md)
 (start with the fit coupon on plate 0).
 
 ## Firmware

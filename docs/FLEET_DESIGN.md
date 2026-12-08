@@ -67,7 +67,7 @@ version signed by K. A standalone node is a fleet of one: the same code path.
 
 **First node (creates the fleet).** An unconfigured node opens an **open** AP `node-XXXX-setup` (visible) with
 a captive portal: DNS answers everything with 192.168.4.1, a tiny plain-HTTP page on port 80 says "tap to
-continue" and links to `https://192.168.4.1/` (the only plain-HTTP content; it carries no data). The HTTPS
+continue" and links to `https://192.168.4.1/` (the only plain-HTTP content; it carries no data). Configured nodes keep this help on the fleet AP (field test 2026-12-07): port 80 redirects to `https://192.168.4.1/`, DNS answers every name. The HTTPS
 setup page asks for one admin password (twice) and optionally the phone hotspot (SSID + password). The WiFi
 password of the fleet AP is generated and shown, plus a WiFi QR code for other devices. On "Save" the node
 creates the fleet (K, id, cert), takes number 1, and restarts its AP as the fleet AP. The setup page then shows
@@ -122,9 +122,11 @@ mean ETX, then lower number. A node with a hardware FAULT or low battery gets a 
 * **Master lost:** no master HELLO for 1.5 s -> every node elects the best-score present node (epoch + 1); the
   winner announces itself; conflicting announcements resolve to higher epoch, then better score, then lower
   number.
-* **Live lock:** while any node is armed, or a show is loaded and not finished, the master does **not** change.
-  If the master is lost while live, every armed node **disarms** (fail safe) and the UI alarms; the next master
-  is elected only after that.
+* **Live lock:** while any node is armed, or a show is loaded and not finished, an established master is not replaced
+  by a claim of the same or a lower epoch (re-elections after a loss, masters of one and same-epoch splits still
+  resolve, owner policy 2026-12-08).
+  If the master is lost while live, every armed node **stays armed** (field policy, owner 2026-12-08: fire, record
+  anomalies, never shut down) and the UI alarms; a new master is elected among all nodes, armed ones included.
 * The UI shows the master and the reason ("#3: best worst-case link 0.91 to all 6 present nodes; #5 would be
   0.87").
 
@@ -190,7 +192,7 @@ mean ETX, then lower number. A node with a hardware FAULT or low battery gets a 
 * The fleet SSID is **visible** (neutral name `nodes-XXXX`, WPA2). A hidden SSID adds no real security (it is
   in every probe request) and makes joining much harder; this replaces the earlier hidden-SSID rule.
 * Setup of the first node needs no BOOT press (owner: open for takeover at first start is OK).
-* Master loss while live = disarm (fail safe), not "continue the show autonomously".
+* Master loss while live = keep armed and continue the show autonomously (owner, 2026-12-08; was: disarm).
 
 ## 12. Implementation notes (phases 2 + 3, 2026-11-28)
 
@@ -336,7 +338,7 @@ SuperMini of `nodes-31C9` (all in FAULT). Reference with all numbers: firmware R
 5. Fleet update data is one hop from the origin (not relayed): a node with a weak link to the origin is left
    out (seen once: it kept its firmware and was updated by a single web update). Relay or origin choice by link
    quality: later. (Phase 5: repair of one node, directly or via a relay, §12c.)
-6. "Master lost while live → disarm", the BOOT press from another node and fleet arm need a firing board.
+6. "Master lost while live → stays armed", the BOOT press from another node and fleet arm need a firing board.
 7. JOIN_REQ rate limit untested; airtime of FLEET/NODEKEY floods grows with the node count (4 nodes: 1.4 %).
 
 
@@ -655,8 +657,9 @@ README "LED colour code" and "Fleet phase 7". QUEUE item 4 (owner-approved schem
   list is loaded, **synced** to the fleet clock, T is 20 ms … 10 s ahead and the arm time left covers the list + the wait.
   Otherwise "show start refused: …" (result to the UI) and the node's show state is "not started".
 * The list then runs on the **fleet clock**: cue due = T + t_cue in fleet time (not a local deadline: the crystals differ by
-  13–31 ppm = up to 1.9 ms per minute). A node that is no longer armed or no longer synced at T does not start
-  ("show NOT started", state "not started"). STOP stays immediate: flag first, the waiting list ends at once on every node.
+  13–31 ppm = up to 1.9 ms per minute). A node that is no longer armed at T does not start
+  ("show NOT started", state "not started"); one that lost the fleet sync starts anyway on its last offset and records
+  an ANOMALY (owner, 2026-12-08). STOP stays immediate: flag first, the waiting list ends at once on every node.
 * **Exactness.** The safety loop runs every 1–2 ms; a cue due within 3 ms is waited for in the task (busy, on the fleet clock,
   bounded to 3.5 ms, ends at a STOP). Found in the test: a wait on a local deadline ended 0–6 µs before the fleet-clock due
   time, so the cue went to the next loop pass (0.1–1 ms late, ~10 % of cues); the wait now runs on the fleet clock itself.

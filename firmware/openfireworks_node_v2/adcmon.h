@@ -18,6 +18,10 @@ struct AdcFrame {        // the latest DMA frame
 };
 
 bool  adc_start(void);
+// Restart of a stopped conversion (frames stopped, e.g. by a radio PHY init). The driver's ADC lock is a FreeRTOS
+// mutex, so start and stop run in one task of adcmon's own ("adc", created by adc_start); any task may request it.
+void  adc_request_restart(void);
+uint32_t adc_restart_count(void);
 bool  adc_running(void);
 void  adc_acc(AdcAcc *a);
 void  adc_frame(AdcFrame *f);

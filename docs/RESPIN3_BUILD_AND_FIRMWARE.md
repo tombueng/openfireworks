@@ -58,10 +58,13 @@ close to neighbours of a different value).
    nose drops into its half-hole and the board rests on the lid ribs, as when closed. The half-holes centre
    the jacks across their axis only: push each jack OUTWARD (nose toward the wall) while you tack ONE pin per
    jack from above, lift the board out, check every jack sits flat and square, then solder the rest.
-   Short iron contacts only — the lid is PETG/ABS.
+   Short iron contacts only — the lid is PETG/ABS. (The lid's four screw towers stand outside the board outline.)
 7. Holder: check + with a meter, fit the 2 screws and nuts, solder the two terminals on the bottom,
    **trim the 10 mm stubs to ≤ 1.5 mm**. Then meter BAT_P to GND (no short) before inserting cells.
 8. A1 last, after the rail checks; move its RF 0 Ω link to the U.FL position.
+9. Into the case: antenna pigtail through the N wall first, board into the base, lid on (its towers drop into the
+   base sockets), then **4 × M4 × 16 socket-head screws from below** (3 mm hex key, hand-tight; the first time they
+   form their thread in the lid). Details, insert option and screw-length window: `enclosure/README.md`.
 
 ## 5. Bring-up (stop on any deviation)
 1. **Unpowered**: BAT_P–GND open; VSYS–GND > 10 k; +3V3–GND > 1 k; VFIRE–GND ≈ 41 k (47k ‖ 320k)
@@ -169,15 +172,20 @@ channels, arm at 7.5 V, scope one channel's Vgs: < 0.3 V.
    recovered (bridge open) → END. No VSYS-loss disarm inside a pulse.
 6. END / ABORT: RCLK (latches the pre-loaded IDLE: gates driven low), GPIO4 → plain GPIO low, stop
    the RMT; OE_RB == 1 within 10 µs; IDLE readback; resend the LED frame.
-   ABORT then: FW_ARM low, VFIRE < 0.3 V within 20 ms, else FAULT (channel off first, rail second —
-   dropping FW_ARM first would hold Q27 in its linear region for ms on a short).
+   ABORT (short): the pulse ends (channel off), the node stays armed and a cue list continues (owner's
+   field policy 2026-12-07); only a hardware fault in the pulse disarms: FW_ARM low, VFIRE < 0.3 V within
+   20 ms, else FAULT (channel off first, rail second — dropping FW_ARM first would hold Q27 in its linear
+   region for ms on a short). Consequence (accepted): a lasting short on VFIRE (failed FET, water) is fed by
+   the cells until STOP, the end of the list or the arm timeout; every later cue aborts at 1.5 ms. ADC
+   conversion stops: restarted and recorded, no disarm; a pulse without ADC data ends on time ("no ADC data").
 
 **Disarm (normal, FW_OE already low):** FW_ARM low; VFIRE < 0.3 V within 20 ms, else fault.
 Never measure continuity while armed.
 
-**Loss of power while armed:** outside a pulse and ≥ 20 ms after one, VSYS < 3.5 V for > 2 ms →
-disarm. Resting VSYS (filtered ≥ 100 ms) < 4.0 V → disarm and refuse to arm. Refuse any fire command
-without VSYS. Use ADC1 continuous mode for the three inputs (one-shot and continuous can't share).
+**Loss of power while armed:** outside a pulse and ≥ 20 ms after one, VSYS < 3.5 V for > 2 ms, and
+resting VSYS (filtered ≥ 100 ms) < 4.0 V, are **recorded as anomalies; the node stays armed** (owner's
+field policy 2026-12-07: hobby show device, measurements serve the analysis afterwards, never disarm on a
+reading). Resting VSYS < 4.6 V still refuses to arm. Refuse any fire command without VSYS. Use ADC1 continuous mode for the three inputs (one-shot and continuous can't share).
 
 **Boot-glitch acceptance test (bench, before the first show):** scope triggered on VFIRE > 0.5 V
 across power-on, reset button, USB plug-in, flashing and brown-out — it must never trigger.

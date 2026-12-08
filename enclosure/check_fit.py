@@ -18,9 +18,11 @@ booleans. Run it capped, after board_model.py + gen_enclosure.py (~10 min at 2 c
    lid tabs stay clear of the connectors, and a standard USB-C plug (overmold envelope) has a free path
    to the C3 USB-C receptacle mouth (programming).
 3. Openings vs the real parts: LED bodies in their windows, jack barrels in their holes, switch
-   actuator in its slot over the full travel; lap clearance, snap-tongue strain and the press flaps
-   (travel frees the lugs, lift, no rattle, flap strain). The solid lid/base/flap boolean check is
-   enclosure/check_latch.py (CAD booleans, run separately).
+   actuator in its slot over the full travel; lap clearance.
+3b. Screw closure: the four M4 screws (heads + shanks) and the optional heat-set inserts keep MIN_CLR from every
+   part of the board; the screw shanks stay clear of the base; the closed lid seats on the four column rings
+   (probes just above / below the seat plane) while the outer walls keep SEAT_GAP to the lid at the parting.
+   The CAD-boolean screw check (formed thread, insert drill-out, ring contact area) is enclosure/check_screws.py.
 4. Images: fit_plan.png (top view) and fit_sections.png (sections through the critical spots).
 Exit code 1 on any failure.
 """
@@ -49,12 +51,12 @@ def ok(m): print("  ok    " + m)
 
 def fresh():
     """The STLs must be newer than what they are generated from."""
-    stl = [os.path.join(HERE, f) for f in ("of_base.stl", "of_lid.stl")]
+    stl = [os.path.join(HERE, f) for f in ("of_base.stl", "of_lid.stl", "of_screws.stl", "of_inserts.stl")]
     src = [os.path.join(HERE, f) for f in ("gen_enclosure.py", "board_3d.json", "board_geom.json")]
     t = min(os.path.getmtime(f) for f in stl)
     stale = [os.path.basename(f) for f in src if os.path.getmtime(f) > t]
     if stale:
-        fail("of_base/of_lid.stl are older than %s -> run gen_enclosure.py first" % ", ".join(stale))
+        fail("of_base/of_lid/of_screws/of_inserts.stl are older than %s -> run gen_enclosure.py first" % ", ".join(stale))
 
 
 def load():
@@ -72,6 +74,8 @@ def load():
     global SMA_MESH
     SMA_MESH = trimesh.load(sma) if os.path.exists(sma) else None
     if SMA_MESH is None: fail("of_sma_pigtail.stl missing -> run gen_enclosure.py")
+    global SCREW_MESH
+    SCREW_MESH = trimesh.load(os.path.join(HERE, "of_screws.stl"), force="mesh")
     print("loaded %d parts (%d as envelopes) + base/lid meshes (%.1fs)"
           % (len(parts), sum(1 for d in E.B3.values() if d.get("synthetic")), time.time() - t0))
     return case, parts
@@ -118,6 +122,9 @@ def material_regions(P, kind):
         m = band | (z < E.Z_base_in + a)
         for (px0, px1) in [(E.IX0 + 2, 30.0), (70.0, E.IX1 - 2)]:
             m |= inbox(px0, px1, 18, 82, E.Z_base_in, E.ZF - 2.0)
+        for cx, cy, _s in E.COLUMNS:                      # board-rest plates beside the screw towers
+            q = E.board_rest(cx, cy).bounding_box()
+            m |= inbox(q.min.X, q.max.X, q.min.Y, q.max.Y, q.min.Z, q.max.Z)
         return m & (z < E.PART + a)
     m = band | (z > E.Z_lid_in - a)
     for d in E.leds:
@@ -238,6 +245,7 @@ def assembly(case, parts):
 
 
 SMA_MESH = None
+SCREW_MESH = None
 
 
 def antenna(case):
@@ -278,7 +286,7 @@ def antenna(case):
 
 
 def openings():
-    print("\n[3] openings, lap + snaps")
+    print("\n[3] openings + lap")
     worst = 9e9
     for d in E.leds:
         (x0, y0, _), (x1, y1, _) = E.bb3(d["ref"]); w = E.led_window(d)
@@ -301,28 +309,56 @@ def openings():
                                          "knob stands %.2f mm proud of the %.0f x %.0f finger-recess floor (%.2f past the outer wall)"
                                          % (E.SW_TRAVEL, mx, mz, ay1 - fr[2], fr[1] - fr[0], fr[5] - fr[4], ay1 - E.OY1))
     (ok if E.LAP_CLR >= 0.15 else fail)("shiplap lip clearance %.2f mm (outer face, ends, bottom)" % E.LAP_CLR)
-    bs = E.button_specs(); kin = bs["kin"]
-    (ok if bs["strain_forced"] < 0.02 else fail)(
-        "snap tongues %.1f wide, %.1f -> %.1f mm taper, %.1f mm free, k %.1f N/mm: %.1f %% root strain when unlatched, "
-        "%.1f %% with one flap at its stop" % (bs["width"], E.T_ROOT, E.T_TIP, bs["free_len"], bs["k"],
-                                               100 * bs["strain"], 100 * bs["strain_forced"]))
-    (ok if bs["travel_left"] >= 0.19 and kin["release"] < E.S_FULL else fail)(
-        "press flaps (hinged at the top), pad %.1f x %.1f mm, %.1f mm from the case ends: side lugs (%.1f mm under 30° "
-        "teeth) free at %.2f mm wedge travel (2D kinematics %.2f), lid corner up %.2f mm at %.2f, stop at %.2f; "
-        "~%.0f N on the pad middle" % (bs["pad_w"], bs["pad_h"], E.BTN_FROM_END, bs["engage"], bs["unlatch"],
-                                       kin["release"], bs["lift"], bs["full"], bs["stop"], bs["pad_force"]))
-    (ok if bs["above_catch"] >= 0.15 and kin["lift_max"] >= E.BTN_LIFT - 0.05 else fail)(
-        "lid stays open: after the lift the lugs rest on the teeth %.2f mm above their catch edge (2D lift at the stop "
-        "%.2f mm)" % (bs["above_catch"], kin["lift_max"]))
-    (ok if bs["c0"] > 0 and E.CATCH_DEG <= 35 else fail)(
-        "no rattle, no creep: closed, the wedge sits %.2f mm under the tongue end (unloaded); pull-off ~%.0f N per "
-        "tongue on the %.0f° teeth" % (bs["c0"], bs["pull_off"], E.CATCH_DEG))
-    (ok if bs["board_swing"] < bs["board_room"] - 0.1 else fail)(
-        "tongue swing at the board edge %.2f mm (%.2f mm room)" % (bs["board_swing"], bs["board_room"]))
-    (ok if kin["gap"] >= 0.1 and bs["flap_strain_max"] < 0.017 and bs["lip"] >= 0.6 else fail)(
-        "flap %.1f mm thick bends %.1f %% (%.1f %% at its stop), stays %.2f mm off the tongue over the stroke; "
-        "%.1f mm dust lip, %.1f mm slot, 2 break-away ties under the flap (solid check: enclosure/check_latch.py)"
-        % (E.FLAP_T, 100 * bs["flap_strain"], 100 * bs["flap_strain_max"], kin["gap"], bs["lip"], E.FLAP_SLOT))
+
+
+def screws(case, parts):
+    print("\n[3b] screw closure (4 x ISO 4762 M4 x %.0f from below, option M4 heat-set inserts)" % E.SCREW_L)
+    hw = {k: trimesh.load(os.path.join(HERE, "of_%s.stl" % k), force="mesh") for k in ("screws", "inserts")}
+
+    def cyl_dist(P, x, y, r, z0, z1):
+        """distance from points to a solid vertical cylinder (0 inside)"""
+        dr = np.maximum(np.hypot(P[:, 0] - x, P[:, 1] - y) - r, 0)
+        dz = np.maximum(np.maximum(z0 - P[:, 2], P[:, 2] - z1), 0)
+        return np.hypot(dr, dz)
+    shapes = {"screws": [(E.HEAD_D / 2, E.Z_CB - E.HEAD_K, E.Z_CB), (E.SCREW_D / 2, E.Z_CB, E.Z_TIP)],
+              "inserts": [(E.INSERT_OD / 2, E.Z_PIT, E.Z_PIT + E.INSERT_L)]}
+    for k, cyls in shapes.items():
+        worst, who = 9e9, None
+        for r, pm in parts.items():
+            lo, hi = pm.bounds
+            if np.any(lo > hw[k].bounds[1] + 1) or np.any(hi < hw[k].bounds[0] - 1):
+                continue
+            p, _, _ = samples(pm)
+            d = np.min([cyl_dist(p, x, y, rr, z0, z1) for x, y, _s in E.COLUMNS for rr, z0, z1 in cyls], axis=0)
+            if d.min() < worst:
+                worst, who = float(d.min()), r
+        if who is None or worst >= MIN_CLR:
+            ok("%s keep >= %.1f mm from every board part (%s)" % (k, MIN_CLR,
+               "no part within 1 mm of their bounds" if who is None else "nearest %s %.2f mm" % (who, worst)))
+        else:
+            fail("%s come within %.2f mm of %s" % (k, worst, who))
+    # screw shanks + heads vs the base: sample the screw surface, pulled 0.05 mm inward
+    sm = hw["screws"]
+    p, n, _ = samples(sm)
+    inside = case["base"].contains(p - 0.05 * n)
+    (ok if not inside.any() else fail)("screw heads + shanks clear of the base (counterbore Ø%.1f x %.1f, hole Ø%.1f; "
+                                     "%d probes)" % (E.CB_D, E.CB_DEPTH, E.CLR_D, len(p)))
+    # seat: on each ring, base material just below the seat and lid material just above it; at the parting the
+    # walls stay SEAT_GAP below the lid
+    th = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    bad = 0
+    for x, y, _s in E.COLUMNS:
+        for r in np.linspace(E.PIT_D / 2 + 0.3, E.TOWER_R - 0.3, 4):
+            ring = np.c_[x + r * np.cos(th), y + r * np.sin(th)]
+            bad += (~case["base"].contains(np.c_[ring, np.full(len(th), E.Z_SEAT - 0.05)])).sum()
+            bad += (~case["lid"].contains(np.c_[ring, np.full(len(th), E.Z_SEAT + 0.05)])).sum()
+    (ok if bad == 0 else fail)("closed lid seats on the 4 column rings at z %.1f (ring %.1f mm wide; %d probe misses)"
+                               % (E.Z_SEAT, E.TOWER_R - E.PIT_D / 2, bad))
+    wall = np.array([[E.OX0 + 0.8, 50.0], [E.OX1 - 0.8, 50.0], [50.0, E.OY0 + 1.0], [30.0, E.OY1 - 1.0]])
+    up = case["base"].contains(np.c_[wall, np.full(len(wall), E.PART - E.SEAT_GAP - 0.03)]).all()
+    gap = not case["base"].contains(np.c_[wall, np.full(len(wall), E.PART - E.SEAT_GAP + 0.03)]).any()
+    (ok if up and gap else fail)("outer walls end %.2f mm under the lid at the parting (the rings carry the clamping)"
+                                 % E.SEAT_GAP)
 
 
 # ------------------------------------------------------------------ images
@@ -333,6 +369,16 @@ def images(case, parts, hits):
     from matplotlib.collections import LineCollection
     fig, ax = plt.subplots(figsize=(11, 11))
     ax.add_patch(Rectangle((E.OX0, E.OY0), E.OX1 - E.OX0, E.OY1 - E.OY0, fc="#e6e8ec", ec="k", lw=1.2))
+    from matplotlib.patches import Circle
+    for bx0, bx1 in E.BLOCK_X:                        # screw corner blocks
+        for y0, y1 in ((E.EY0, E.OY0), (E.OY1, E.EY1)):
+            ax.add_patch(Rectangle((bx0, y0), bx1 - bx0, y1 - y0, fc="#e6e8ec", ec="k", lw=1.2))
+    for cx, cy, _s in E.COLUMNS:
+        ax.add_patch(Circle((cx, cy), E.TOWER_R + E.SOCKET_CLR, fc="white", ec="#555", lw=0.6))
+        ax.add_patch(Circle((cx, cy), E.TOWER_R, fc="#9db5e0", ec="#2f5fb0", lw=0.8))
+        ax.add_patch(Circle((cx, cy), E.PIT_D / 2, fc="#c9d6ef", ec="#2f5fb0", lw=0.6))
+        ax.add_patch(Circle((cx, cy), E.SCREW_D / 2, fc="#333", ec="#000", lw=0.6))
+        ax.text(cx, cy + (E.COL_OUT + 1.2 if cy > 50 else -E.COL_OUT - 2.4), "M4", ha="center", fontsize=8)
     ax.add_patch(Rectangle((E.IX0, E.IY0), E.IX1 - E.IX0, E.IY1 - E.IY0, fc="white", ec="#666", lw=0.8))
     ax.add_patch(Rectangle((E.BX0, E.BY0), E.BX1 - E.BX0, E.BY1 - E.BY0, fc="#d8f0dc", ec="#1b7a35", lw=1.2))
     for r, p in E.PARTS.items():
@@ -356,10 +402,10 @@ def images(case, parts, hits):
         ax.add_patch(Rectangle((xw, j["y"] - E.JACK_R), E.WALL_WE, 2 * E.JACK_R, fc="#ffd27f", ec="#a66b00", lw=0.6))
     for (r, name, depth, lo, hi) in hits:
         ax.add_patch(Rectangle((lo[0], lo[1]), max(hi[0] - lo[0], 0.8), max(hi[1] - lo[1], 0.8), fc="red", ec="red"))
-    ax.set_aspect("equal"); ax.set_xlim(E.OX0 - 3, E.OX1 + 3); ax.set_ylim(E.OY0 - 3, E.OY1 + 4)
+    ax.set_aspect("equal"); ax.set_xlim(E.OX0 - 3, E.OX1 + 3); ax.set_ylim(E.EY0 - 3, E.EY1 + 4)
     ax.set_title("Fit plan — looking DOWN on the display (B.Cu) side, board turned over (rotation, not mirror)\n"
                  "solid blue = display-side parts, dashed amber = parts under the board (F1 = envelope), cyan = "
-                 "light windows, red = N-wall ports" + (" / PROBLEMS" if hits else ""), fontsize=9)
+                 "light windows, red = N-wall ports, blue circles = lid screw towers (M4 from below)" + (" / PROBLEMS" if hits else ""), fontsize=9)
     ax.set_xlabel("x mm (W → E)"); ax.set_ylabel("y mm (S → N)")
     fig.savefig(os.path.join(HERE, "fit_plan.png"), dpi=110, bbox_inches="tight"); plt.close(fig)
 
@@ -367,7 +413,7 @@ def images(case, parts, hits):
     j = next(j for j in E.JACKS if j["side"] == "W"); led = E.leds[3]
     cuts = [
         ("N wall through the C3 USB-C (x=%.1f)" % usb_x, (usb_x, 0, 0), (1, 0, 0), 1, 2, (86, 106), (-11, 11)),
-        ("snap tongue + release button, N wall (x=%.1f)" % E.SNAP_N[0], (E.SNAP_N[0], 0, 0), (1, 0, 0), 1, 2, (94, 107), (-15, 9)),
+        ("NW screw column, S-N (x=%.1f)" % E.COL_X[0], (E.COL_X[0], 0, 0), (1, 0, 0), 1, 2, (94, 119), (-24, 9)),
         ("N wall through the switch knob (x=%.1f)" % sw_x, (sw_x, 0, 0), (1, 0, 0), 1, 2, (86, 106), (-12, 11)),
         ("N wall through a crush bump (x=%.1f)" % E.BUMP_X[2], (E.BUMP_X[2], 0, 0), (1, 0, 0), 1, 2, (86, 106), (-24, 11)),
         ("jack %s barrel in the clamshell half-hole (y=%.1f)" % (j["ref"], j["y"]), (0, j["y"], 0), (0, 1, 0), 0, 2, (-6, 26), (-6, 12)),
@@ -392,6 +438,9 @@ def images(case, parts, hits):
         if SMA_MESH is not None:
             sg = seg2d(SMA_MESH, origin, normal, u, v)
             if sg is not None: axx.add_collection(LineCollection(sg, colors="#b8860b", linewidths=1.0))
+        if SCREW_MESH is not None:
+            sg = seg2d(SCREW_MESH, origin, normal, u, v)
+            if sg is not None: axx.add_collection(LineCollection(sg, colors="#222222", linewidths=1.0))
         for r, m in parts.items():
             if not (m.bounds[0][k] <= origin[k] <= m.bounds[1][k]): continue
             sg = seg2d(m, origin, normal, u, v)
@@ -402,7 +451,7 @@ def images(case, parts, hits):
         axx.set_aspect("equal"); axx.set_xlim(*xl); axx.set_ylim(*yl); axx.set_title(title, fontsize=9)
         axx.set_xlabel("xyz"[u] + " mm"); axx.set_ylabel("xyz"[v] + " mm")
     fig.suptitle("Fit sections (outlines) — grey = base, blue = lid, green = PCB, red = display-side parts, "
-                 "amber = parts under the board, gold = antenna SMA pigtail; red dotted = parting plane", fontsize=10)
+                 "amber = parts under the board, gold = antenna SMA pigtail, black = M4 screws; red dotted = parting plane", fontsize=10)
     fig.tight_layout(); fig.savefig(os.path.join(HERE, "fit_sections.png"), dpi=95); plt.close(fig)
     print("\nimages: enclosure/fit_plan.png, enclosure/fit_sections.png")
 
@@ -415,6 +464,7 @@ def main():
     hits = collisions(case, parts)
     assembly(case, parts)
     openings()
+    screws(case, parts)
     antenna(case)
     if "--no-images" not in sys.argv:
         images(case, parts, hits)

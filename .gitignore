@@ -55,7 +55,6 @@ _autosave-*
 !/docs/FLEET_DESIGN.md
 
 # --- enclosure: reviews, check images, logs, private packaging ---
-/enclosure/review_buttons/
 /enclosure/renders/*.log
 /enclosure/viewer/make_artifact.py
 /enclosure/viewer/artifact/

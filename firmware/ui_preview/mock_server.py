@@ -43,8 +43,9 @@ def status():
             c = dict(cls="ok", v=round(0.05 + random.random() * 0.03, 2), r=1800 + random.randint(0, 600))
         c.update(fired=False, elig=(c["cls"] == "ok"), ovr=False, fault=None)
         ch.append(c)
-    ch[2].update(fired=True, firedAgo=42000, res="ok", fms=4.0, elig=False)
+    ch[2].update(fired=True, firedAgo=42000, res="ok-bridge", fms=4.4, elig=False)
     ch[9]["fault"] = "sense lag 1.8 ms (corrected)"
+    ch[11].update(ovr=True, elig=True)
     return dict(csrf="x", name="north", ssid="nodes-31C9", node="node-A2C0", nodeNum=1, state="ARMED" if armed else "SAFE", vsys=5.62,
                 vrest=6.12, vfire=5.58 if armed else 0.0, v5led=4.98, temp=31, fwArm=1 if armed else 0, fwOe=0, oeRb=1, armBtn=1,
                 armPending=False, armPendingMs=0, armedMs=95000, armTimeoutS=1800, fault="", pulse=4.0, clients=2, rssiMin=-58,
@@ -53,9 +54,32 @@ def status():
                 st={"boot": "pass", "T0": "pass", "T1": "pass", "scan": "pass", "OE_RB": "pass", "T2": "pass", "T5": "pass", "T4": "pass",
                     "T3": "pass", "all": "pass", "at": 1100000},
                 batt=dict(ok="pass", rest=6.12, load=5.71, loadMa=520, r=0.79, ipred=3.4, at=1150000),
-                seqRun=False, seqIdx=0, seqN=3, seqT=0, ch=ch,
+                seqRun=False, seqIdx=0, seqN=3, seqT=0, ch=ch, led=led_hex(ch, armed),
                 ev=[dict(t=1100000, m="self-test PASSED"), dict(t=1150000, m="battery test: rest 6.12 V"),
                     dict(t=1190000, m="FIRE CH2 (web): time; 4.00 ms")])
+
+
+def led_hex(ch, armed):  # the channel LED colours as safety.cpp led_channels() sets them (raw levels, 16 = normal)
+    out = ""
+    for c in ch:
+        col = (0, 0, 0)
+        if armed:
+            if c.get("fired"):
+                col = (8, 8, 8)
+            elif c.get("elig"):
+                col = (32, 0, 16) if c.get("ovr") else (32, 0, 0)
+        elif c.get("fired") and c["cls"] != "noplug":
+            col = (8, 8, 8)
+        elif c["cls"] == "ok":
+            col = (0, 16, 16) if c.get("ovr") else (0, 16, 0)
+        elif c["cls"] == "open":
+            col = (0, 16, 16) if c.get("ovr") else (16, 8, 0)
+        elif c["cls"] == "short":
+            col = (16, 0, 0)
+        elif c["cls"] == "unknown":
+            col = (0, 0, 4)
+        out += "%02x%02x%02x" % col
+    return out
 
 
 def status_live():  # 12i: uptime / VSYS move every second; a new event every 20 s changes "rev" (the page then fetches
@@ -72,7 +96,7 @@ def status_live():  # 12i: uptime / VSYS move every second; a new event every 20
 def nstat():
     s = status_live()
     c = {k: s[k] for k in ("state", "rev", "uptime", "vsys", "vrest", "vfire", "v5led", "temp", "oeRb", "fwOe", "fwArm", "armPending",
-                           "armPendingMs", "armedMs", "seqRun", "seqIdx", "seqN", "seqT", "clients", "rssiMin")}
+                           "armPendingMs", "armedMs", "seqRun", "seqIdx", "seqN", "seqT", "clients", "rssiMin", "led")}
     c["ch"] = [[x["cls"], x["v"], x["r"], 1 if x.get("fired") else 0, x.get("firedAgo", 0), x.get("res", ""), x.get("fms", 0),
                 1 if x.get("ovr") else 0, 1 if x.get("elig") else 0] for x in s["ch"]]
     return c

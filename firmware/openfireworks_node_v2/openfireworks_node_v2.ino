@@ -19,6 +19,7 @@
 #include "board.h"
 #include "safety.h"
 #include "olog.h"
+#include "adcmon.h"
 #include "stacks.h"
 #include "identity.h"
 #include "net.h"
@@ -76,7 +77,13 @@ void loop()
         if (c == '\r' || c == '\n') {
             if (s_len) {
                 s_line[s_len] = 0;
-                olog("> %s\n", s_line);
+                if (!strncmp(s_line, "setpw ", 6)) {
+                    olog("> setpw ********\n");  // never echo the password
+                } else if (!strncmp(s_line, "hotspot ", 8) && strchr(s_line + 8, ' ')) {
+                    olog("> hotspot %.*s ********\n", (int)(strchr(s_line + 8, ' ') - (s_line + 8)), s_line + 8);
+                } else {
+                    olog("> %s\n", s_line);
+                }
                 // task stacks (FLEET_DESIGN 12i): now and the lowest on this build since power-on (kept over resets)
                 if (!strcmp(s_line, "stacks") || !strcmp(s_line, "stacks clear")) {
                     if (s_line[6]) {

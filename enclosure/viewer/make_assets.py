@@ -8,9 +8,10 @@ Exports (enclosure/viewer/):
                (nodes 'ch_green_N' / 'ch_red_N' / 'head_*', colour = the LED behind it)
   leds.glb     26 emissive LED dies on the real LEDs' lenses (same node names)
   antenna.glb  the bought antenna: SMA bulkhead end + the hinged rod antenna, folded up (display only)
+  screws.glb   the 4 bought M4 case screws in place (from below, in the base counterbores; display only)
 The fifth asset, pcb.glb (the REAL board, every part), is written by enclosure/board_model.py: KiCad's
 own GLB export, turned over into the enclosure frame inside the file (display/B side up at z=0, F side +
-holder/modules hanging down). All five GLBs share one frame, so a consumer only scales metres -> mm.
+holder/modules hanging down). All GLBs share one frame, so a consumer only scales metres -> mm.
 
 LED scheme: most channels green, a few red, a few OFF ('ch_off_N': window only, no die marker); of the
 two status heads one is steady green and one pulses (named '*_pulse' so the viewer can animate it).
@@ -92,13 +93,23 @@ def export_antenna():
     export_gltf(Compound(label="antenna", children=[sma, ant]), os.path.join(HERE, "antenna.glb"), binary=True)
 
 
+def export_screws():
+    """the 4 M4 case screws in place (bought parts), stainless grey"""
+    sc = []
+    for i, (x, y, side) in enumerate(E.COLUMNS):
+        m = E.screw_model(x, y); m.color = Color(0.62, 0.63, 0.66); m.label = "screw_%s%d" % (side, i)
+        sc.append(m)
+    export_gltf(Compound(label="screws", children=sc), os.path.join(HERE, "screws.glb"), binary=True)
+
+
 def main():
     if not os.path.exists(os.path.join(HERE, "pcb.glb")):
         raise SystemExit("pcb.glb missing: run  tools/cadenv/bin/python enclosure/board_model.py  first")
     export_enclosure()
     export_windows_and_leds()
     export_antenna()
-    for f in ("base.glb", "lid.glb", "windows.glb", "leds.glb", "antenna.glb"):
+    export_screws()
+    for f in ("base.glb", "lid.glb", "windows.glb", "leds.glb", "antenna.glb", "screws.glb"):
         p = os.path.join(HERE, f)
         print("  %-12s %.2f MB" % (f, os.path.getsize(p) / 1e6))
     print("assets written to", HERE)

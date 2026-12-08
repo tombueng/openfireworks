@@ -4,8 +4,8 @@
   2. extruder 2 (clear) only inside the window objects, extruder 1 everywhere else
   3. after the windows are done nozzle 2 is switched off and never heated again; end G-code turns all heaters off
   4. seams (external-perimeter loop starts), mapped back to the ASSEMBLY frame via plates.json, on the tight fits:
-     jack half-holes (0.1 mm play), window pockets and plug sides (0.1 mm), the press flaps' slot faces and the
-     gap around their finger pads, measured as the distance to the seam-blocker faces make_print.py paints.
+     jack half-holes (0.1 mm play), window pockets and plug sides (0.1 mm), measured as the distance to the
+     seam-blocker faces make_print.py paints.
      A seam equally close to a free face is a loop corner; one in the outer 20 % of a hole toward its crown /
      bottom is an arc end -- both reported, not gated. Gate: <= 3 seams mid-face ON a fit per class and plate,
      <= 30 on the glued window-plug sides (0.15 mm slip fit).
@@ -28,6 +28,10 @@ INI = os.path.join(HERE, "prusaslicer_2head_petg.ini")
 PLATES = ("plate0_fit_coupon", "plate1_lid_windows", "plate2_base")
 BED = (250.0, 210.0)
 WHERE = []
+SLICER_LOG = []
+# PrusaSlicer's print-stability / object-validity warnings (any of these fails the gate)
+STABILITY = ("stability", "floating", "loose extrusion", "collapsing overhang", "low bed adhesion", "empty layer",
+             "detected print", "conflict")
 
 
 def parse(path):
@@ -87,17 +91,6 @@ def classify(name, a):
                 x0, x1, y0, y1 = E.led_window(d); f = E.WIN_FIT
                 if x0 - f - 0.3 < x < x1 + f + 0.3 and y0 - f - 0.3 < y < y1 + f + 0.3:
                     return "window pocket wall"
-        if not top:
-            for side in "NS":
-                u = y - E.IY1 if side == "N" else E.IY0 - y
-                for cx in E.SNAP_N:
-                    dx = x - cx
-                    if not (E.U_S - 0.2 < u < E.WALL + 0.2) or not (E.Z_FB - E.FLAP_SLOT - 0.2 < z < E.Z_HINGE):
-                        continue
-                    if abs(abs(dx) - E.FLAP_XH) < 0.25 or abs(abs(dx) - E.FLAP_XH - E.FLAP_SLOT) < 0.25:
-                        return "press flap slot side"
-                    if u > E.U_LIP - 0.1 and (abs(abs(dx) - E.PAD_XH) < 0.25 or abs(abs(dx) - E.PAD_XH - E.PAD_CLR) < 0.25):
-                        return "finger pad gap"
     return None
 
 
@@ -119,8 +112,12 @@ def gate(seam_mode=None, slice_=True):
             cmd = ["prusa-slicer", "--load", INI] + (["--seam-position", seam_mode] if seam_mode else []) + \
                   ["--export-gcode", "-o", g, os.path.join(HERE, p + ".3mf")]
             r = subprocess.run(["nice", "-n", "19"] + cmd, capture_output=True, text=True)
-            if r.returncode or "stability" in r.stdout + r.stderr:
-                bad.append("%s: slicer rc %d / stability warning" % (p, r.returncode))
+            out = r.stdout + r.stderr
+            warn = [w for w in STABILITY if w.lower() in out.lower()]
+            SLICER_LOG.append("%s: rc %d, %s" % (p, r.returncode, "warnings: " + ", ".join(warn) if warn else
+                                                 "no stability / floating-part warnings"))
+            if r.returncode or warn:
+                bad.append("%s: slicer rc %d / warnings %s" % (p, r.returncode, warn))
         ext, seams, heat = parse(g)
         xs = np.r_[ext[:, 0], ext[:, 2]]; ys = np.r_[ext[:, 1], ext[:, 3]]
         if xs.min() < 1 or ys.min() < 1 or xs.max() > BED[0] - 1 or ys.max() > BED[1] - 1:
@@ -217,6 +214,7 @@ def gate(seam_mode=None, slice_=True):
 if __name__ == "__main__":
     mode = sys.argv[sys.argv.index("--seam") + 1] if "--seam" in sys.argv else None
     bad, report = gate(mode, "--no-slice" not in sys.argv)
+    print("\n".join(SLICER_LOG))
     print("\n".join(report))
     for w in WHERE[:20]:
         print("   ON-fit seam:", w)

@@ -47,6 +47,7 @@
 #include "mesh.h"
 #include "esp_ota_ops.h"
 #include "tlsdyn.h"
+#include "leds.h"
 #include "wsdelta.h"
 #include "esp_heap_caps.h"
 #include "bb.h"
@@ -82,8 +83,8 @@ static volatile uint32_t s_last_auth_ms = 0;  // last request with a valid sessi
 static char s_renew_cookie[160];            // sliding expiry: re-issued cookie for the current response
 static uint32_t s_fails = 0, s_lock_until = 0;
 static httpd_handle_t s_httpd = nullptr;
-static httpd_handle_t s_http80 = nullptr;  // captive portal, setup mode only
-static DNSServer *s_dns = nullptr;         // captive DNS, setup mode only (AsyncUDP, own task)
+static httpd_handle_t s_http80 = nullptr;  // port 80: redirect to https://192.168.4.1/ (setup mode and fleet AP)
+static DNSServer *s_dns = nullptr;         // captive DNS on the AP (setup mode and fleet AP; AsyncUDP, own task)
 static volatile bool s_revoke = false;     // USB resetpw / fleet password adopted: drop every session
 static volatile uint32_t s_revoke_gen = 0; // +1 per revocation (a login that straddles one is refused)
 static bool s_setup_mode = false;
@@ -876,7 +877,13 @@ static void build_status2(String &j, Session *s, StatusBuf *b)
         j += '}';
         if (i < NCH - 1) j += ',';
     }
-    j += "],\"ev\":[";
+    j += "],\"led\":\"";  // the channel LEDs as they are lit now (web channel view)
+    {
+        char lh[NCH * 6 + 1];
+        leds_ch_hex(lh);
+        j += lh;
+    }
+    j += "\",\"ev\":[";
     int n = model_events(ev, STATUS_EV);
     for (int i = 0; i < n; ++i) {
         j += "{\"t\":";
@@ -950,7 +957,8 @@ static void add_rev(String &j, uint32_t rev)
 
 // 12i: the compact status of this node (~1.5 kB instead of ~9 kB) for the "This node" page, which asks for it every
 // second over its WebSocket: what changes from second to second (state, voltages, arming, sequence, WiFi clients, the
-// channel tiles as arrays [cls, v, r, fired, firedAgo, res, fms, ovr, elig]) + "rev" (see status_rev)
+// channel tiles as arrays [cls, v, r, fired, firedAgo, res, fms, ovr, elig], the channel LED colours "led") + "rev"
+// (see status_rev)
 struct NstatBuf {
     DevInfo d;
     ChanInfo ch[NCH];
@@ -966,7 +974,7 @@ static void build_nstat(String &j)
     }
     const DevInfo &d = b->d;
     int ne = model_events(&b->ev, 1);
-    j.reserve(1900);
+    j.reserve(2080);
     j = "{";
     add_s(j, "state", ST_NAME[d.state & 3]);
     add_rev(j, status_rev(d, b->ch, ne ? &b->ev : nullptr));
@@ -993,6 +1001,11 @@ static void build_nstat(String &j)
             if (sl.sta[i].rssi < rssi_min || rssi_min == 0) rssi_min = sl.sta[i].rssi;
     }
     add_u(j, "clients", sl.num);
+    {
+        char lh[NCH * 6 + 1];  // the channel LEDs as they are lit now (web channel view)
+        leds_ch_hex(lh);
+        add_s(j, "led", lh);
+    }
     j += "\"rssiMin\":" + String(rssi_min) + ",\"ch\":[";
     for (int i = 0; i < NCH; ++i) {
         const ChanInfo &c = b->ch[i];
@@ -2681,6 +2694,29 @@ static esp_err_t h_captive(httpd_req_t *r)
     httpd_resp_set_hdr(r, "Content-Security-Policy",
                        "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     httpd_resp_set_type(r, "text/html; charset=utf-8");
+    // Redirect: a typed address goes straight to the HTTPS page; captive-portal checks of phones see a redirect
+    // and offer "sign in". The page body is the fallback link for clients that do not follow it.
+    // Target = the address this request reached us on: 192.168.4.1 on the fleet AP, the station address on the
+    // hotspot / external WiFi (field test 2026-12-07: http://<station address> was sent to 192.168.4.1)
+    static char loc[64];  // (the header value must live until the response is sent; one server task)
+    strcpy(loc, "https://192.168.4.1/");
+    struct sockaddr_storage la = {};
+    socklen_t ll = sizeof(la);
+    int fd = httpd_req_to_sockfd(r);
+    if (fd >= 0 && getsockname(fd, (struct sockaddr *)&la, &ll) == 0) {
+        char ip[INET6_ADDRSTRLEN] = "";
+        if (la.ss_family == AF_INET) {
+            inet_ntop(AF_INET, &((struct sockaddr_in *)&la)->sin_addr, ip, sizeof(ip));
+        } else if (la.ss_family == AF_INET6) {  // lwIP reports IPv4 clients as v4-mapped v6 on a dual-stack socket
+            const struct sockaddr_in6 *a6 = (const struct sockaddr_in6 *)&la;
+            const uint8_t *b = (const uint8_t *)&a6->sin6_addr;
+            static const uint8_t V4M[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+            if (!memcmp(b, V4M, 12)) snprintf(ip, sizeof(ip), "%u.%u.%u.%u", b[12], b[13], b[14], b[15]);
+        }
+        if (ip[0] && strcmp(ip, "0.0.0.0")) snprintf(loc, sizeof(loc), "https://%s/", ip);
+    }
+    httpd_resp_set_status(r, "302 Found");
+    httpd_resp_set_hdr(r, "Location", loc);
     if (r->method == HTTP_HEAD) return httpd_resp_send(r, nullptr, 0);
     return httpd_resp_send(r, CAPTIVE_HTML, HTTPD_RESP_USE_STRLEN);
 }
@@ -2904,8 +2940,14 @@ void net_start(void)
     MDNS.begin(id_node_name());
     MDNS.addService("https", "tcp", 443);
     boot_heap_mark(BH_MDNS);
+    // Same entry help as in setup mode (field test 2026-12-07: "http://192.168.4.1" was refused, nobody remembers to
+    // type https://): DNS on the fleet AP answers every name with 192.168.4.1, and plain HTTP on port 80 answers
+    // every path with a redirect to https://192.168.4.1/ (no data, no session). Phones joining the fleet WiFi
+    // then open the page by themselves; any address typed into the browser leads to it.
+    bool cap = captive_start();
     s_up = true;
-    model_event("network up: fleet AP %s (node #%u), HTTPS", id_ap_ssid(), (unsigned)id_fleet()->node_num);
+    model_event("network up: fleet AP %s (node #%u), HTTPS%s", id_ap_ssid(), (unsigned)id_fleet()->node_num,
+                cap ? ", any address -> https://192.168.4.1/" : " (port 80 / DNS help NOT started)");
     if (!mesh_start()) ota_mark_valid();
     boot_heap_mark(BH_MESH);
     olog("WiFi: fleet AP %s (visible, WPA2) -> https://192.168.4.1/   (USB \"wifi\" prints the password)\n",

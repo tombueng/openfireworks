@@ -21,6 +21,7 @@ int  leds_count(void);              // LEDs physically in the chain
 uint32_t leds_logical_hash(void);   // hash of the logical buffer (send a frame only when it changed)
 uint32_t leds_sent_hash(void);      // the logical hash of the last frame sent (by anyone)
 int leds_ch_lit(Rgb *first);        // channel LEDs set non-black (and the colour of the first one)
+void leds_ch_hex(char *out);        // web mirror: every channel LED's logical colour, 6 hex digits each (out: NCH*6+1)
 float leds_est_ma(float ma_per_colour);  // estimated chain current for the current buffer
 
 // ---- status LED scheme state shared between tasks (lock-free; ledpat.h, FLEET_DESIGN 12f) ----
