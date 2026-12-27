@@ -15,6 +15,7 @@
  * panic hook) - adcmon.* (ADC1 continuous) - leds.* (WS2812B, 0.3 A cap) - safety.* (state machine,
  * tests, arming/firing, commands) - olog.* (non-blocking log ring) - this file (USB console).
  */
+#include "dmx.h"
 #include <Arduino.h>
 #include "board.h"
 #include "safety.h"
@@ -65,6 +66,7 @@ void setup()
     boot_heap_mark(BH_SAFETY);
     net_start();    // show/bench builds: SoftAP (setup / fleet) + HTTPS UI (no-op in the bring-up build)
     safety_net_ready();  // the power-up self-test waits for this
+    dmx_init();          // show/bench builds: Art-Net / sACN + RDM on the fleet master (off until "dmx on")
 #if !OFW_SHOW
     bb_boot_record(0, 0);  // the show build writes it when the mesh knows its boot epoch
 #endif

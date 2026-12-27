@@ -53,6 +53,7 @@ _autosave-*
 !/docs/RESPIN3_BUILD_AND_FIRMWARE.md
 !/docs/REPRODUCE.md
 !/docs/FLEET_DESIGN.md
+!/docs/DMX_RDM_INTERFACE.md
 
 # --- enclosure: reviews, check images, logs, private packaging ---
 /enclosure/renders/*.log

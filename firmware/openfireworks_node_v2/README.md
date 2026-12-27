@@ -897,6 +897,19 @@ board): fleet-clock flash pattern, see "Fleet mesh"; identify = 10 Hz flicker.
 LED current is capped at 0.28 A (estimate with 20 mA per colour). `LED_CH_POPULATED` in `board.h` must
 match the fitted channel LEDs (a bridged channel takes no slot in the chain).
 
+## DMX / RDM (Art-Net, sACN), 2026-12-26
+
+Contract: [docs/DMX_RDM_INTERFACE.md](../../docs/DMX_RDM_INTERFACE.md) (v0.2). The **fleet master** listens for
+Art-Net 4 and sACN **unicast** (default universe Art-Net 100 / sACN 101), applies the safety rules per node (channel 1
+in 153–204 **and** channel 2 = 90, held 1 s; fire J1…J24 on rising edges) and sends one fleet command per 40 ms with
+every fired channel (`dmxfire <node>:<hex mask> …`). DMX never arms: the node must already be ARMED. It answers RDM
+over Art-Net for every fleet node (UID 7FF0:<serial>, DEVICE_INFO, labels, start address, identify, 28 sensors,
+PYRO_STATUS 0x8001). **Off by default:** `dmx on` (USB, or a fleet command to every node). Code: `dmx.cpp`. Test from a
+PC: `python3 firmware/tools/dmx_test.py <node-ip>` (never arms; with `sudo` if luxdmx-link holds port 6454 on the PC). Tested on board 1 (bench build, SAFE,
+2026-12-27): Art-Net poll/TOD/RDM, safety window + key, 1 s hold, short gap, broadcast ignored, edge → `dmxfire` →
+"not armed" refusal; sACN unicast frames received. Not yet tested: firing while ARMED, several nodes, several senders.
+`dmx` (no arguments) also prints the reset counters, free heap and every node's address and safety state.
+
 ## USB commands
 
 | command | what | builds |
@@ -913,6 +926,7 @@ match the fitted channel LEDs (a bridged channel takes no slot in the chain).
 | `setpw <password>` | set the admin password (10..64 characters, no spaces; the console echo is masked); ends all web sessions (not armed, not in FAULT) | all |
 | `factoryreset YES` | erase admin password, fleet identity, WiFi/hotspot credentials, settings; reboot into setup mode (also in FAULT, not armed) | all |
 | `name <x>`, `birthtime <ms>` | settings | all |
+| `dmx`, `dmx on\|off`, `dmx universe <artnet> <sacn>`, `dmx addr <n>` | DMX/RDM over the network (see "DMX / RDM"); also as a fleet command | show, bench |
 | `reboot` | outputs safe, then RTC-watchdog system reset (refused while armed) | all |
 | `arm YES`, `disarm`, `stop` | arm (pre-arm checks + ramp) / disarm / hard stop | show, bench |
 | `fire <ch> [ms]` | one pulse on channel 0–23 (= jack 1–24), with the per-channel rules | show, bench |

@@ -25,6 +25,7 @@
 #include "mesh.h"
 #include "ledpat.h"
 #include "safety.h"
+#include "dmx.h"
 
 #include "esp_timer.h"
 #include "esp_rom_sys.h"
@@ -197,6 +198,9 @@ static inline uint32_t up_ms(void) { return (uint32_t)(now_us() / 1000); }
 // =============================================================================================
 // Events (RAM ring, also echoed to the USB log)
 // =============================================================================================
+static volatile uint32_t s_anom_count = 0;  // "ANOMALY ..." events since boot (RDM PYRO_STATUS)
+uint32_t model_anomaly_count(void) { return s_anom_count; }
+
 void model_event(const char *fmt, ...)
 {
     char m[sizeof(((Event *)0)->msg)];
@@ -206,6 +210,7 @@ void model_event(const char *fmt, ...)
     va_end(ap);
     uint32_t t = up_ms();
     portENTER_CRITICAL(&s_ev_mux);
+    if (!strncmp(m, "ANOMALY", 7)) s_anom_count = s_anom_count + 1;
     Event &e = s_ev[s_ev_head];
     e.t_ms = t;
     memcpy(e.msg, m, sizeof(m));
@@ -2419,6 +2424,9 @@ static void cmd_help(void)
          "  fire <ch> [ms]       one pulse on one channel (armed; plug + continuity OK or override)\n"
          "  override <ch> on|off allow firing a channel without plug/continuity or refire (disarmed)\n"
          "  pulse <ms>           default pulse length (2..15, clamped to 8 below 5 V rest)\n"
+#if OFW_SHOW
+         "  dmx [on|off|universe <artnet> <sacn>|addr <n>]  DMX/RDM over the network (master; see README)\n"
+#endif
          "  armbutton on|off     web arming needs a BOOT press on the node (default off)\n"
          "  setpw <password>     set the admin password (USB only, not armed)\n"
          "  hotspot <ssid> [pw]  external WiFi / phone hotspot the master joins; hotspot clear\n"
@@ -2761,6 +2769,39 @@ static void handle_command(char *line)
         } else {
             fire_channel(ch, (uint32_t)(ms * 1000.0f), web ? "web" : "usb", false);
         }
+#if OFW_SHOW
+    } else if (!strcmp(c, "dmxfire") && argc > 1) {
+        // DMX (dmx.cpp): fleet-wide "dmxfire <node>:<hex mask> ..." from the master; fires this node's bits
+        const FleetIdentity *fi = id_fleet();
+        uint32_t mask = 0;
+        for (int i = 1; i < argc && fi; ++i) {
+            uint8_t n;
+            uint32_t m;
+            if (dmx_fire_token(argv[i], &n, &m) && n == fi->node_num) mask |= m;
+        }
+        if (mask && s_seq_running) {
+            model_event("DMX fire refused: a cue list runs (mask %06lx)", (unsigned long)mask);
+        } else {
+            for (int ch = 0; ch < NCH; ++ch)
+                if (mask & (1UL << ch)) fire_channel(ch, id_settings()->pulse_ms10 * 100UL, "dmx", false);
+        }
+    } else if (!strcmp(c, "dmx")) {
+        static char m[480];
+        if (argc == 1) {
+            dmx_status(m, sizeof(m));
+            olog("%s\n", m);
+        } else {
+            char t[48] = "";
+            for (int i = 1; i < argc; ++i) {
+                if (i > 1) strncat(t, " ", sizeof(t) - strlen(t) - 1);
+                strncat(t, argv[i], sizeof(t) - strlen(t) - 1);
+            }
+            if (armed && strcmp(t, "on") && strcmp(t, "off"))
+                model_event("dmx %s refused: armed (the address / universe must not move during a show)", t);
+            else if (dmx_cfg_apply(t, m, sizeof(m))) model_event("%s (%s)", m, web ? "web" : "usb");
+            else olog("%s\n", m);
+        }
+#endif
     } else if (!strcmp(c, "override") && argc > 2) {
         int ch = atoi(argv[1]);
         bool on = !strcmp(argv[2], "on");
@@ -3000,7 +3041,8 @@ static void safety_task(void *arg)
             c.line[sizeof(c.line) - 1] = 0;
             if (!c.line[0]) continue;  // the STOP wake-up (safety_stop): nothing to run
             const char *k = !strncmp(c.line, "@web ", 5) ? c.line + 5 : c.line;
-            bool critical = !strncmp(k, "arm", 3) || !strncmp(k, "fire", 4) || !strncmp(k, "seq start", 9);
+            bool critical = !strncmp(k, "arm", 3) || !strncmp(k, "fire", 4) || !strncmp(k, "seq start", 9) ||
+                            !strncmp(k, "dmxfire", 7);
             if (c.gen != s_stop_gen || (critical && now_us() - c.t_us > 2000000)) {
                 model_event("dropped stale command \"%s\" (queued before a STOP or > 2 s old)", k);
                 cmd_result(c.tag, 0, "dropped: queued before a STOP or > 2 s old");

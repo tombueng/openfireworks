@@ -37,6 +37,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "mesh.h"
+#include "dmx.h"
 #include "identity.h"
 #include "model.h"
 #include "safety.h"
@@ -3386,13 +3387,22 @@ struct StatusP {
     uint8_t led_h0, led_h1, led_f, show_st;
     int32_t show_first_us, show_max_us;  // lateness of the first cue / largest |lateness| (us; INT32_MIN = none)
     uint32_t show_t_ms;                  // fleet start time T (low 32 bits of the fleet ms; 0 = local start)
+    // DMX/RDM (docs/DMX_RDM_INTERFACE.md, 2026-12-26): per-node detail for the master's RDM responder. An older
+    // node sends the record without these fields (accepted; shown as unknown).
+    uint16_t vsys_mv, vfire_mv;
+    uint8_t jcode[NCH / 2];  // per jack, 4 bits each (low nibble = even jack): RdmJack codes
+    uint16_t dmx_addr;       // this node's DMX start address (1..487)
+    uint8_t anom_n;          // ANOMALY events since boot (saturating)
 } __attribute__((packed));
+static const size_t STATUSP_V1 = offsetof(StatusP, vsys_mv);
 enum : uint8_t { FS_PRESENT = 1, FS_MASTER = 2, FS_SYNCED = 4, FS_CFG = 8, FS_BUILD = 16, FS_SEEN = 32, FS_KV = 64 };
 struct FlNode {  // master: from STATUS; members: from FLEET / FLEET_TXT
     uint8_t num, st;
     uint16_t age_s;  // members: the master's last-seen age when the record was made (0xFFFF = never)
     uint32_t t_ms;   // master: last STATUS; members: last FLEET record that listed it
     StatusP s;
+    uint8_t ext;     // master: the last STATUS had the DMX/RDM fields
+    uint32_t st_ms;  // master: last STATUS received while this node was master (0 = none yet)
 };
 static FlNode s_fl[MAXS];
 static uint32_t s_fl_ms = 0;  // members: last FLEET record
@@ -3452,10 +3462,11 @@ static void scpy(char *d, size_t n, const char *src)  // truncating copy (short 
 }
 
 static DevInfo s_dev;  // mesh task: own status snapshot
+static ChanInfo s_dev_ch[NCH];
 static void status_make(StatusP *p, uint32_t now)
 {
     memset(p, 0, sizeof(*p));
-    bool have = model_snapshot(&s_dev, nullptr, 5);
+    bool have = model_snapshot(&s_dev, s_dev_ch, 5);
     uint8_t cls[NCH];
     int nc = model_ch_classes(cls);
     p->state = safety_state_now();
@@ -3471,6 +3482,18 @@ static void status_make(StatusP *p, uint32_t now)
     if (p->state == 3) p->faults |= FLT_FAULT;
     if (s_batt_low) p->faults |= FLT_BATT;
     if (!synced(now)) p->faults |= FLT_SYNC;
+    memset(p->jcode, (RJ_UNKNOWN << 4) | RJ_UNKNOWN, sizeof(p->jcode));
+    p->dmx_addr = dmx_start_address();
+    uint32_t an = model_anomaly_count();
+    p->anom_n = (uint8_t)(an > 255 ? 255 : an);
+    if (have) {
+        p->vsys_mv = (uint16_t)(s_dev.vsys > 0 ? s_dev.vsys * 1000 : 0);
+        p->vfire_mv = (uint16_t)(s_dev.vfire > 0 ? s_dev.vfire * 1000 : 0);
+        for (int i = 0; i < NCH; ++i) {
+            uint8_t c = s_dev_ch[i].fired ? (uint8_t)RJ_FIRED : rdm_jack_code(s_dev_ch[i].cls);
+            p->jcode[i / 2] = (uint8_t)((p->jcode[i / 2] & (i & 1 ? 0x0F : 0xF0)) | (i & 1 ? c << 4 : c));
+        }
+    }
     for (int i = 0; i < nc; ++i) {
         if (cls[i] == C_MATCH) p->ch_ok++;
         if (cls[i] == C_MATCH || cls[i] == C_OPEN || cls[i] == C_SHORT) p->ch_plug++;
@@ -3509,6 +3532,8 @@ static void status_step(uint32_t now)
         FlNode *e = fl_get(s_self, true);
         e->s = p;
         e->t_ms = now;
+        e->ext = 1;
+        e->st_ms = now | 1;
     } else if (s_master) {
         rt_send(s_master, K_STATUS | K_RELIABLE, &p, sizeof(p));
     }
@@ -6378,10 +6403,14 @@ static void on_route(const Hdr &h, const Rx &r, const uint8_t *pt, size_t n, uin
     size_t bn = n - sizeof(RouteH);
     switch (rh.kind & 0x7F) {
         case K_STATUS:
-            if (bn == sizeof(StatusP) && s_claim) {
+            if ((bn == sizeof(StatusP) || bn == STATUSP_V1) && s_claim) {
                 Lock lk;
                 FlNode *e = fl_get(rh.origin, true);
-                memcpy(&e->s, b, sizeof(StatusP));
+                memset(&e->s, 0, sizeof(StatusP));
+                memset(e->s.jcode, (RJ_UNKNOWN << 4) | RJ_UNKNOWN, sizeof(e->s.jcode));
+                memcpy(&e->s, b, bn);
+                e->ext = bn == sizeof(StatusP);
+                e->st_ms = now | 1;
                 e->s.name[sizeof(e->s.name) - 1] = 0;
                 e->s.fault[sizeof(e->s.fault) - 1] = 0;
                 e->s.build[sizeof(e->s.build) - 1] = 0;
@@ -7308,6 +7337,8 @@ bool mesh_cmd_valid(const char *t)
 #endif
     char onoff[4] = "";
     if (sscanf(t, "fire %d%n", &ch, &n) == 1 && !t[n]) return ch >= 0 && ch < NCH;
+    if (!strncmp(t, "dmxfire ", 8)) return dmx_fire_text_valid(t + 8);  // DMX: fleet-wide multi-node fire
+    if (!strncmp(t, "dmx ", 4)) return dmx_cfg_text_valid(t + 4);       // DMX settings, sent to every node
     if (sscanf(t, "override %d %3s%n", &ch, onoff, &n) == 2 && !t[n])
         return ch >= 0 && ch < NCH && (!strcmp(onoff, "on") || !strcmp(onoff, "off"));
     float ms = 0;
@@ -8906,4 +8937,59 @@ uint8_t mesh_access_aid(int32_t *restart_ms)
 
 bool mesh_rotation_busy(void) { return s_started && (s_rk || s_kn); }
 
+// ---- DMX / RDM (dmx.cpp, docs/DMX_RDM_INTERFACE.md): the master answers RDM for every fleet node ----
+bool mesh_is_master(void) { return s_cfgd && s_claim; }
+
+// a remote command is still being dispatched (DMX fire waits briefly so it does not evict one; approximate read)
+// master: command bodies that still have undelivered targets (a third body evicts the oldest) and free
+// dispatch slots (approximate reads from another task; DMX fire paces itself on them)
+void mesh_cmd_load(int *bodies_busy, int *disp_free)
+{
+    bool b[2] = {false, false};
+    int fr = 0;
+    for (auto &d : s_md) {
+        if (!d.used) fr++;
+        else if (!d.acked && d.body < 2) b[d.body] = true;
+    }
+    *bodies_busy = (int)b[0] + (int)b[1];
+    *disp_free = fr;
+}
+
+int mesh_node_infos(MeshNodeInfo *out, int max)
+{
+    if (!s_cfgd || !s_claim || max <= 0) return 0;
+    static CfgBlob cb;  // dmx task only
+    bool have_cfg = id_cfg_get(&cb);
+    uint32_t now = millis();
+    int n = 0;
+    Lock lk;
+    for (auto &x : s_fl) {
+        if (!x.num || n >= max) continue;
+        if (have_cfg && num_removed(x.num, &cb)) continue;
+        MeshNodeInfo &o = out[n++];
+        memset(&o, 0, sizeof(o));
+        o.num = x.num;
+        o.present = x.t_ms && (int32_t)(now - x.t_ms) < (int32_t)ALIVE_MS;
+        o.status_ok = x.st_ms && (int32_t)(now - x.st_ms) < (int32_t)ALIVE_MS;  // a STATUS reached this master (not just a FLEET record)
+        o.ext = x.ext;
+        o.state = x.s.state;
+        o.flags = x.s.flags;
+        o.temp = x.s.temp;
+        o.vsys_mv = x.s.vsys_mv;
+        o.vfire_mv = x.s.vfire_mv;
+        o.dmx_addr = x.ext ? x.s.dmx_addr : 0;
+        o.anom_n = x.s.anom_n;
+        for (int i = 0; i < NCH; ++i) o.jcode[i] = x.ext ? (x.s.jcode[i / 2] >> (i & 1 ? 4 : 0)) & 0x0F : RJ_UNKNOWN;
+        memcpy(o.name, x.s.name, sizeof(o.name));
+        o.name[sizeof(o.name) - 1] = 0;
+        memcpy(o.build, x.s.build, sizeof(o.build));
+        o.build[sizeof(o.build) - 1] = 0;
+        if (have_cfg)
+            for (int k = 0; k < cb.n && k < ROSTER_MAX; ++k)
+                if (cb.e[k].num == x.num) memcpy(o.chipid, cb.e[k].sn.chipid, 6);
+    }
+    return n;
+}
+
 #endif  // OFW_SHOW
+
