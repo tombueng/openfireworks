@@ -2428,7 +2428,8 @@ static void cmd_help(void)
          "  dmx [on|off|universe <artnet> <sacn>|addr <n>]  DMX/RDM over the network (master; see README)\n"
 #endif
          "  armbutton on|off     web arming needs a BOOT press on the node (default off)\n"
-         "  setpw <password>     set the admin password (USB only, not armed)\n"
+         "  setpw [password]     set the admin password; none = no sign-in (USB only, not armed)\n"
+         "  wifiap <name> <pw>   this node's WiFi: name 1..15, password 8..23 (WPA2); reboots (USB only, not armed)\n"
          "  hotspot <ssid> [pw]  external WiFi / phone hotspot the master joins; hotspot clear\n"
          "  seq show | seq start | seq clear | seq log\n"
          "  seq start @<fleet ms> start the loaded list at that fleet time (what the fleet Start sends)\n");
@@ -2644,13 +2645,24 @@ static void handle_command(char *line)
             olog("not while armed\n");
         } else if (!id_configured()) {
             olog("not set up yet: join the WiFi %s with a phone and choose the password there\n", id_ap_ssid());
-        } else if (argc < 2 || strlen(argv[1]) < (size_t)ID_PW_MIN || strlen(argv[1]) > 64) {
-            olog("usage: setpw <password, %d..64 characters, no spaces>\n", ID_PW_MIN);
-        } else if (id_pw_set(argv[1])) {
+        } else if (argc >= 2 && strlen(argv[1]) > 64) {
+            olog("usage: setpw [password, up to 64 characters, no spaces]   (no password: the web UI needs no sign-in)\n");
+        } else if (id_pw_set(argc >= 2 ? argv[1] : "")) {
             net_revoke_sessions();
-            model_event("admin password set over USB (all web sessions ended)");
+            model_event(argc >= 2 ? "admin password set over USB (all web sessions ended)"
+                                  : "admin password cleared over USB: the web UI needs no sign-in");
         } else {
             olog("setpw failed\n");
+        }
+    } else if (!strcmp(c, "wifiap") && !web) {  // USB = physical access: the fleet AP's name and password
+        if (armed) {
+            olog("not while armed\n");
+        } else if (argc != 3 || !id_ap_set(argv[1], argv[2])) {
+            olog("usage: wifiap <name 1..15> <password 8..23>   (WPA2 needs at least 8; no spaces)\n");
+        } else {
+            model_event("WiFi name set over USB: %s (every node of a fleet needs the same; reboot)", argv[1]);
+            wait_ms(300);
+            hw_safe_reboot();
         }
     } else if (!strcmp(c, "factoryreset") && !web) {
         if (armed) {

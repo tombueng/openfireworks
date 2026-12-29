@@ -110,7 +110,7 @@ static void pbkdf2(const char *pw, const uint8_t *salt, uint8_t out[32])
 // Configured: the config version goes up in the same step, so the fleet adopts the new hash.
 bool id_pw_set(const char *pw)
 {
-    if (strlen(pw) < (size_t)ID_PW_MIN || strlen(pw) > 64) return false;
+    if (strlen(pw) > 64) return false;
     uint8_t salt[16], hash[32];
     id_random_bytes(salt, 16);
     pbkdf2(pw, salt, hash);  // ~0.5 s, outside the lock
@@ -129,6 +129,46 @@ bool id_pw_set(const char *pw)
     if (bump) s_prefs.putBytes("fleet", &s_fleet, sizeof(s_fleet));
     s_prefs.end();
     memset(hash, 0, sizeof(hash));
+    return true;
+}
+
+static bool printable(const char *s);
+
+// empty admin password: cached per hash (one PBKDF2 of "" after a change, in the caller's task)
+static uint8_t s_empty_for[32];
+static int8_t s_empty = -1;  // -1 unknown, 0 no, 1 yes
+bool id_pw_is_empty(void)
+{
+    uint8_t salt[16], want[32];
+    {
+        NvsLock lk;
+        if (!s_pw_set) return false;
+        memcpy(salt, s_salt, 16);
+        memcpy(want, s_hash, 32);
+        if (s_empty >= 0 && !memcmp(s_empty_for, want, 32)) return s_empty == 1;
+    }
+    uint8_t h[32];
+    pbkdf2("", salt, h);
+    bool e = id_ct_eq(h, want, 32);
+    NvsLock lk;
+    memcpy(s_empty_for, want, 32);
+    s_empty = e ? 1 : 0;
+    return e;
+}
+
+bool id_ap_set(const char *ssid, const char *pass)
+{
+    size_t sl = strlen(ssid), pl = strlen(pass);
+    if (!id_configured() || sl < 1 || sl >= sizeof(s_fleet.ap_ssid) || pl < 8 || pl >= sizeof(s_fleet.ap_pass)) return false;
+    if (!printable(ssid) || !printable(pass)) return false;
+    NvsLock lk;
+    memset(s_fleet.ap_ssid, 0, sizeof(s_fleet.ap_ssid));
+    memcpy(s_fleet.ap_ssid, ssid, sl);
+    memset(s_fleet.ap_pass, 0, sizeof(s_fleet.ap_pass));
+    memcpy(s_fleet.ap_pass, pass, pl);
+    s_prefs.begin("ofw", false);
+    s_prefs.putBytes("fleet", &s_fleet, sizeof(s_fleet));
+    s_prefs.end();
     return true;
 }
 
@@ -229,7 +269,7 @@ bool id_setup(const char *pw, const char *hs_ssid, const char *hs_pass)
 {
     if (id_configured()) return false;
     size_t pl = strlen(pw), sl = strlen(hs_ssid), hl = strlen(hs_pass);
-    if (pl < (size_t)ID_PW_MIN || pl > 64) return false;
+    if (pl > 64) return false;
     if (sl > 32 || !printable(hs_ssid) || !printable(hs_pass)) return false;
     if (sl && hl && (hl < 8 || hl > 63)) return false;  // WPA2: 8..63, or an open hotspot
     if (!sl && hl) return false;

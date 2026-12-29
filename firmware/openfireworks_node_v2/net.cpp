@@ -1686,6 +1686,8 @@ static esp_err_t h_login(httpd_req_t *r)
     if (read_body(r, body, sizeof(body)) < 0 || !form_field(body, "password", pw, sizeof(pw)))
         return send_json(r, "400 Bad Request", "{\"error\":\"body\"}");
     uint32_t gen = s_revoke_gen;
+    // the page tries an empty password first (no sign-in set): not a failed attempt when a password is set
+    if (!pw[0] && !id_pw_is_empty()) return send_json(r, "401 Unauthorized", "{\"error\":\"bad\"}");
     bool ok = id_pw_verify(pw);
     memset(pw, 0, sizeof(pw));
     memset(body, 0, sizeof(body));
@@ -2552,7 +2554,7 @@ static esp_err_t h_setup(httpd_req_t *r)
         if (!form_field(body, "hsPass", hp, sizeof(hp))) hp[0] = 0;
         if (strcmp(pw, pw2)) {
             err = "mismatch";
-        } else if (strlen(pw) < (size_t)ID_PW_MIN || strlen(pw) > 64) {
+        } else if (strlen(pw) > 64) {
             err = "password";
         } else if (!safety_nvs_begin()) {  // NVS write: never while armed or arming
             err = "armed";

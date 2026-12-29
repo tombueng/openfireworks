@@ -79,7 +79,7 @@ const FleetIdentity *id_fleet(void);      // nullptr while unconfigured
 const char *id_ap_ssid(void);             // setup mode: "node-XXXX-setup", configured: fleet SSID
 const char *id_ap_pass(void);             // setup mode: "" (open AP), configured: fleet WPA2 password
 
-// Setup (from the setup page; caller holds safety_nvs_begin()). pw: 10..64 chars. hs_*: may be "".
+// Setup (from the setup page; caller holds safety_nvs_begin()). pw: 0..64 chars (empty = no sign-in). hs_*: may be "".
 // Returns false (and stores nothing) when already configured or an argument is invalid.
 bool id_setup(const char *pw, const char *hs_ssid, const char *hs_pass);
 // Wipes admin hash, fleet identity, AP/hotspot credentials, settings (back to defaults); keeps the birth
@@ -180,9 +180,11 @@ bool id_blob_put(const char *key, const void *d, size_t n);
 bool id_blob_get(const char *key, void *d, size_t n);   // false unless exactly n bytes are stored
 void id_blob_del(const char *key);
 
-static const int ID_PW_MIN = 10;
+static const int ID_PW_MIN = 0;  // owner 2026-12-29: no rules; an empty password = no sign-in
 bool id_pw_verify(const char *pw);
-bool id_pw_set(const char *pw);           // ID_PW_MIN..64 chars; configured: also cfg_ver + 1 (replicated)
+bool id_pw_set(const char *pw);           // 0..64 chars (empty = no sign-in); configured: also cfg_ver + 1 (replicated)
+bool id_pw_is_empty(void);                // the admin password is empty (web UI without sign-in); cached
+bool id_ap_set(const char *ssid, const char *pass);  // this node's fleet AP: name 1..15, WPA2 password 8..23
 bool id_pw_reset_random(void);            // configured only: new random password, printed once on USB
 
 const Settings *id_settings(void);

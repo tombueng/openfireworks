@@ -81,6 +81,8 @@ void loop()
                 s_line[s_len] = 0;
                 if (!strncmp(s_line, "setpw ", 6)) {
                     olog("> setpw ********\n");  // never echo the password
+                } else if (!strncmp(s_line, "wifiap ", 7) && strchr(s_line + 7, ' ')) {
+                    olog("> wifiap %.*s ********\n", (int)(strchr(s_line + 7, ' ') - (s_line + 7)), s_line + 7);
                 } else if (!strncmp(s_line, "hotspot ", 8) && strchr(s_line + 8, ' ')) {
                     olog("> hotspot %.*s ********\n", (int)(strchr(s_line + 8, ' ') - (s_line + 8)), s_line + 8);
                 } else {
@@ -206,6 +208,7 @@ void loop()
         }
     }
     stacks_tick();  // a stack sample every 5 s (not while live)
+    dmx_poll();     // DMX receiver on/off, stream timeout, fire commands (no own task)
     if (!mesh_running()) bb_service();  // black box flush (the mesh task does it when it runs)
     // Drain the log only while a host is connected, so a once-only print (resetpw) is not lost.
     char buf[256];

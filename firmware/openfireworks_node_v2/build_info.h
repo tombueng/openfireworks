@@ -1,2 +1,2 @@
 #pragma once
-#define OFW_BUILD_HASH "d7c663cd2ed6"
+#define OFW_BUILD_HASH "b44bf2602019"

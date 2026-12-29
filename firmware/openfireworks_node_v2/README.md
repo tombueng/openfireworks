@@ -43,7 +43,8 @@ Design: `docs/FLEET_DESIGN.md` §4 (phase 1: a fleet of one).
    `node-XXXX-setup` (XXXX = end of the chip MAC), on the channel of a fleet it sees nearby (else channel 1).
 2. Join it with the phone. A captive portal opens ("Tap here to continue"; if not, open
    `https://192.168.4.1/` in the browser). Accept the self-signed device certificate once.
-3. On the setup page choose the **admin password** (twice, ≥ 10 characters) and, optionally, the phone
+3. On the setup page choose the **admin password** (twice; optional: empty = the web UI needs no sign-in, then
+   anyone on the WiFi can arm and fire) and, optionally, the phone
    hotspot (name + password; the master joins it, see "Fleet phase 6b"). **Save**.
    To add the node to an existing fleet instead, do **not** save: see "Fleet mesh" (the page shows the join
    code for that).
@@ -62,8 +63,12 @@ that already had an admin password keeps it and gets a fleet identity at the fir
 printed once on USB, `wifi` repeats them).
 
 **Password lost / take the node over / give it away:**
-- USB `setpw <password>` — set the admin password of your choice (10..64 characters; echo masked; refused while armed);
-  all web sessions end.
+- USB `setpw <password>` — set the admin password of your choice (up to 64 characters, no other rules; echo masked;
+  refused while armed); all web sessions end. `setpw` alone clears it: the web UI then needs no sign-in (the page
+  signs in by itself).
+- USB `wifiap <name> <password>` — this node's WiFi name (1..15 characters) and password (8..23: WPA2 needs at
+  least 8); the node reboots. Every node of a fleet needs the same name and password (set it on each over USB;
+  the mesh finds the other nodes by this name).
 - USB `resetpw` — new random admin password, printed once (also in FAULT; refused while armed); all web
   sessions end.
 - USB `factoryreset YES` — erases the admin password, fleet identity, WiFi and hotspot credentials and
@@ -908,6 +913,11 @@ PYRO_STATUS 0x8001). **Off by default:** `dmx on` (USB, or a fleet command to ev
 PC: `python3 firmware/tools/dmx_test.py <node-ip>` (never arms; with `sudo` if luxdmx-link holds port 6454 on the PC). Tested on board 1 (bench build, SAFE,
 2026-12-27): Art-Net poll/TOD/RDM, safety window + key, 1 s hold, short gap, broadcast ignored, edge → `dmxfire` →
 "not armed" refusal; sACN unicast frames received. Not yet tested: firing while ARMED, several nodes, several senders.
+**Memory (2026-12-29):** nothing exists while DMX is off; on, one 1.3 kB block (per node: rule state; per sender:
+safety bits + ready bits, no frame copies). No own task and no queue: packets are handled in the AsyncUDP task (already
+running for the captive DNS), the timers and fire commands in the console loop (`dmx_poll`). Before: ~13 kB with DMX
+on, which kept the free heap under the 45 kB a new HTTPS connection needs (web UI unreachable). Measured on board 1:
+57.5 kB free with DMX on (was 43.7 kB).
 `dmx` (no arguments) also prints the reset counters, free heap and every node's address and safety state.
 
 ## USB commands
@@ -923,7 +933,8 @@ PC: `python3 firmware/tools/dmx_test.py <node-ip>` (never arms; with `sudo` if l
 | `wifi` | WiFi mode (setup / fleet AP), SSID, password, WiFi-QR payload | show, bench |
 | `resetpw` | new random admin password, printed once; ends all web sessions (also in FAULT, not armed) | all |
 | `hotspot <ssid> [password]` / `hotspot clear` | the phone hotspot / external WiFi the master joins (as the Settings card; password echo masked; not armed) | show, bench |
-| `setpw <password>` | set the admin password (10..64 characters, no spaces; the console echo is masked); ends all web sessions (not armed, not in FAULT) | all |
+| `setpw [password]` | set the admin password (up to 64 characters, no spaces; none = no sign-in; the console echo is masked); ends all web sessions (not armed, not in FAULT) | all |
+| `wifiap <name> <pw>` | this node's WiFi name (1..15) and WPA2 password (8..23); reboots; same on every node of a fleet (not armed) | all |
 | `factoryreset YES` | erase admin password, fleet identity, WiFi/hotspot credentials, settings; reboot into setup mode (also in FAULT, not armed) | all |
 | `name <x>`, `birthtime <ms>` | settings | all |
 | `dmx`, `dmx on\|off`, `dmx universe <artnet> <sacn>`, `dmx addr <n>` | DMX/RDM over the network (see "DMX / RDM"); also as a fleet command | show, bench |

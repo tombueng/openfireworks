@@ -280,7 +280,8 @@ if(v&&typeof v=='object'&&!Array.isArray(v)){if('~' in v){o[k]=v['~']}else if(Ar
 for(const e of v['@']){const ik=Object.keys(e)[0],t=x.find(y=>y&&y[ik]===e[ik]);if(!t||!dApply(t,e,false))return false}}
 else{if(!x||typeof x!='object'||Array.isArray(x)||!dApply(x,v,false))return false}}else o[k]=v}return true}
 // @@DAPPLY_END@@
-async function start(){let r=await jget('/api/session');if(!r)return setTimeout(start,2000);if(r.s!=200)return;csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}
+async function autoLogin(){try{let r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'password='});return r.ok}catch(e){return false}}
+let autoN=0;async function start(){let r=await jget('/api/session');if(!r)return setTimeout(start,2000);if(r.s!=200){if(r.s==401&&autoN++<3&&await autoLogin())return setTimeout(start,200);show(0);loginHs();return}autoN=0;csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}
 // one socket at a time (review 12h: a slow ticket fetch let the 500 ms timer start a second one, which then held a slot
 // of its own); every handler checks that its socket is still the current one
 async function wsOpen(){if(ws||wsBusy)return;wsBusy=true;let t;try{t=await jget('/api/wsticket')}finally{wsBusy=false}if(ws)return;
@@ -658,5 +659,5 @@ $('lb').onclick=async()=>{let r;try{r=await fetch('/api/login',{method:'POST',he
 if(r.ok){$('le').textContent='';start()}else $('le').textContent=r.status==429?'Too many attempts - wait':r.status==503?'The fleet clock is not ready yet - try again in a few seconds':'Wrong password'};
 $('pw').onkeydown=e=>{if(e.key=='Enter')$('lb').onclick()};
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'){keepAwake();if(!ws)wsOpen()}else holdEnd()});
-(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else{show(0);loginHs()}let t='node';try{t=localStorage.getItem('ofw_tab2')||t}catch(e){}go($('t-'+t)?t:'node')})();
+(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else if(r&&r.s==401&&await autoLogin())start();else{show(0);loginHs()}let t='node';try{t=localStorage.getItem('ofw_tab2')||t}catch(e){}go($('t-'+t)?t:'node')})();
 </script></body></html>

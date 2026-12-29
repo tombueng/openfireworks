@@ -8955,40 +8955,62 @@ void mesh_cmd_load(int *bodies_busy, int *disp_free)
     *disp_free = fr;
 }
 
-int mesh_node_infos(MeshNodeInfo *out, int max)
+// DMX (master): a short list of the fleet nodes and one node's full record on demand (no big copies)
+static uint32_t node_devid_of(uint8_t num)  // RDM device id: last 4 bytes of the birth serial (s_cfg under Lock)
+{
+    uint32_t d = 0;
+    for (int k = 0; k < s_cfg.n && k < ROSTER_MAX; ++k)
+        if (s_cfg.e[k].num == num) {
+            const uint8_t *c = s_cfg.e[k].sn.chipid;
+            d = (uint32_t)c[2] << 24 | (uint32_t)c[3] << 16 | (uint32_t)c[4] << 8 | c[5];
+        }
+    if (!d || d == 0xFFFFFFFFUL) d = 0x0F000000UL | num;  // serial unknown: stable per node number
+    return d;
+}
+
+int mesh_node_list(MeshNodeBrief *out, int max)
 {
     if (!s_cfgd || !s_claim || max <= 0) return 0;
-    static CfgBlob cb;  // dmx task only
-    bool have_cfg = id_cfg_get(&cb);
     uint32_t now = millis();
     int n = 0;
     Lock lk;
     for (auto &x : s_fl) {
-        if (!x.num || n >= max) continue;
-        if (have_cfg && num_removed(x.num, &cb)) continue;
-        MeshNodeInfo &o = out[n++];
-        memset(&o, 0, sizeof(o));
+        if (!x.num || n >= max || num_removed(x.num, &s_cfg)) continue;
+        MeshNodeBrief &o = out[n++];
         o.num = x.num;
         o.present = x.t_ms && (int32_t)(now - x.t_ms) < (int32_t)ALIVE_MS;
-        o.status_ok = x.st_ms && (int32_t)(now - x.st_ms) < (int32_t)ALIVE_MS;  // a STATUS reached this master (not just a FLEET record)
-        o.ext = x.ext;
-        o.state = x.s.state;
-        o.flags = x.s.flags;
-        o.temp = x.s.temp;
-        o.vsys_mv = x.s.vsys_mv;
-        o.vfire_mv = x.s.vfire_mv;
+        o.status_ok = x.st_ms && (int32_t)(now - x.st_ms) < (int32_t)ALIVE_MS;  // a STATUS reached this master
         o.dmx_addr = x.ext ? x.s.dmx_addr : 0;
-        o.anom_n = x.s.anom_n;
-        for (int i = 0; i < NCH; ++i) o.jcode[i] = x.ext ? (x.s.jcode[i / 2] >> (i & 1 ? 4 : 0)) & 0x0F : RJ_UNKNOWN;
-        memcpy(o.name, x.s.name, sizeof(o.name));
-        o.name[sizeof(o.name) - 1] = 0;
-        memcpy(o.build, x.s.build, sizeof(o.build));
-        o.build[sizeof(o.build) - 1] = 0;
-        if (have_cfg)
-            for (int k = 0; k < cb.n && k < ROSTER_MAX; ++k)
-                if (cb.e[k].num == x.num) memcpy(o.chipid, cb.e[k].sn.chipid, 6);
+        o.devid = node_devid_of(x.num);
     }
     return n;
+}
+
+bool mesh_node_info(uint8_t num, MeshNodeInfo *o)
+{
+    if (!s_cfgd || !s_claim || !num) return false;
+    uint32_t now = millis();
+    Lock lk;
+    for (auto &x : s_fl) {
+        if (x.num != num || num_removed(x.num, &s_cfg)) continue;
+        memset(o, 0, sizeof(*o));
+        o->num = x.num;
+        o->present = x.t_ms && (int32_t)(now - x.t_ms) < (int32_t)ALIVE_MS;
+        o->state = x.s.state;
+        o->flags = x.s.flags;
+        o->temp = x.s.temp;
+        o->vsys_mv = x.s.vsys_mv;
+        o->vfire_mv = x.s.vfire_mv;
+        o->dmx_addr = x.ext ? x.s.dmx_addr : 0;
+        o->anom_n = x.s.anom_n;
+        for (int i = 0; i < NCH; ++i) o->jcode[i] = x.ext ? (x.s.jcode[i / 2] >> (i & 1 ? 4 : 0)) & 0x0F : RJ_UNKNOWN;
+        memcpy(o->name, x.s.name, sizeof(o->name));
+        o->name[sizeof(o->name) - 1] = 0;
+        memcpy(o->build, x.s.build, sizeof(o->build));
+        o->build[sizeof(o->build) - 1] = 0;
+        return true;
+    }
+    return false;
 }
 
 #endif  // OFW_SHOW

@@ -315,7 +315,8 @@ if(v&&typeof v=='object'&&!Array.isArray(v)){if('~' in v){o[k]=v['~']}else if(Ar
 for(const e of v['@']){const ik=Object.keys(e)[0],t=x.find(y=>y&&y[ik]===e[ik]);if(!t||!dApply(t,e,false))return false}}
 else{if(!x||typeof x!='object'||Array.isArray(x)||!dApply(x,v,false))return false}}else o[k]=v}return true}
 // @@DAPPLY_END@@
-async function start(){let r=await jget('/api/session');if(!r)return setTimeout(start,2000);if(r.s!=200)return;csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}
+async function autoLogin(){try{let r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'password='});return r.ok}catch(e){return false}}
+let autoN=0;async function start(){let r=await jget('/api/session');if(!r)return setTimeout(start,2000);if(r.s!=200){if(r.s==401&&autoN++<3&&await autoLogin())return setTimeout(start,200);show(0);loginHs();return}autoN=0;csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}
 // one socket at a time (review 12h: a slow ticket fetch let the 500 ms timer start a second one, which then held a slot
 // of its own); every handler checks that its socket is still the current one
 async function wsOpen(){if(ws||wsBusy)return;wsBusy=true;let t;try{t=await jget('/api/wsticket')}finally{wsBusy=false}if(ws)return;
@@ -693,7 +694,7 @@ $('lb').onclick=async()=>{let r;try{r=await fetch('/api/login',{method:'POST',he
 if(r.ok){$('le').textContent='';start()}else $('le').textContent=r.status==429?'Too many attempts - wait':r.status==503?'The fleet clock is not ready yet - try again in a few seconds':'Wrong password'};
 $('pw').onkeydown=e=>{if(e.key=='Enter')$('lb').onclick()};
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'){keepAwake();if(!ws)wsOpen()}else holdEnd()});
-(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else{show(0);loginHs()}let t='node';try{t=localStorage.getItem('ofw_tab2')||t}catch(e){}go($('t-'+t)?t:'node')})();
+(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else if(r&&r.s==401&&await autoLogin())start();else{show(0);loginHs()}let t='node';try{t=localStorage.getItem('ofw_tab2')||t}catch(e){}go($('t-'+t)?t:'node')})();
 </script></body></html>)HTML";
 
 // Setup page (unconfigured node only). %N% = CSP nonce, %D% = node name. The QR encoder below is
@@ -710,14 +711,14 @@ input{font:inherit;font-size:17px;background:var(--bg);color:var(--tx);border:2p
 .mt{margin-top:8px}.big{font-size:22px;font-weight:800;word-break:break-all}.ok{color:var(--ok);font-weight:800}
 canvas{display:block;margin:10px auto;background:#fff;border-radius:8px;max-width:100%}
 </style></head><body>
-<header><div class=t><b>Set up %D%</b> <span class="badge BOOT">NEW</span><div class=mu>First start: choose the admin password</div></div>
+<header><div class=t><b>Set up %D%</b> <span class="badge BOOT">NEW</span><div class=mu>First start: admin password (optional) and hotspot</div></div>
 <button class=sunb id=sun>Sun</button></header>
 <main>
 <div id=form>
 <div class=card><h2>Admin password</h2>
-<input id=p1 type=password autocomplete=new-password placeholder="Password (min 10 characters)">
+<input id=p1 type=password autocomplete=new-password placeholder="Password (empty = no sign-in)">
 <input id=p2 type=password autocomplete=new-password placeholder="Repeat the password">
-<div class=mu>One password for this node (and later for all nodes of the fleet). Only a salted hash is stored.</div></div>
+<div class=mu>Optional: leave both fields empty and the web UI needs no sign-in (anyone on the WiFi can then arm and fire). One password for this node and later for all nodes of the fleet; only a salted hash is stored.</div></div>
 <div class=card><h2>Phone hotspot (optional)</h2>
 <input id=hs autocomplete=off autocapitalize=off spellcheck=false maxlength=32 placeholder="Hotspot name (SSID)">
 <input id=hp type=password autocomplete=off maxlength=63 placeholder="Hotspot password">
@@ -734,7 +735,7 @@ canvas{display:block;margin:10px auto;background:#fff;border-radius:8px;max-widt
 <div class="mu mt">WiFi password</div><div class=row><input id=wp readonly><button id=cp>Copy</button></div>
 <canvas id=qr width=10 height=10></canvas>
 <div class=mu>Other phones and tablets: scan this code with the camera to join.</div>
-<div class=mt>After joining, open <b>https://192.168.4.1/</b> and sign in with your admin password.</div>
+<div class=mt>After joining, open <b>https://192.168.4.1/</b> (sign in with your admin password, if you set one).</div>
 <div class="mu mt" id=cd></div></div>
 </div>
 </main>
@@ -783,7 +784,6 @@ function theme(t){document.body.classList.toggle('sun',t=='sun');$('sun').textCo
 $('sun').onclick=()=>theme(document.body.classList.contains('sun')?'night':'sun');
 try{theme(localStorage.getItem('ofw_theme')||'night')}catch(e){theme('night')}
 $('save').onclick=async()=>{let a=$('p1').value,b=$('p2').value,e=$('er');e.textContent='';
-if(a.length<10){e.textContent='The password needs at least 10 characters.';return}
 if(a!==b){e.textContent='The two passwords differ.';return}
 if($('hp').value&&!$('hs').value){e.textContent='Hotspot password without a hotspot name.';return}
 if($('hp').value&&$('hp').value.length<8){e.textContent='A hotspot password has at least 8 characters.';return}
