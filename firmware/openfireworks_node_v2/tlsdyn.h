@@ -29,6 +29,7 @@ struct TlsDynStats {
     uint32_t own_freed, own_freed_bytes;  // sessions whose parsed own certificate + key were freed (+ bytes, last)
 };
 void tlsdyn_stats(TlsDynStats *out);
+void tlsdyn_low_reset(void);  // USB "tls clear": the lowest-heap marks start again
 void tlsdyn_reset_min(void);
 void tlsdyn_cert_len(size_t pem_len);
 // phase 6a: lowest free heap since boot per activity (other / request / push / WebSocket frame / handshake /

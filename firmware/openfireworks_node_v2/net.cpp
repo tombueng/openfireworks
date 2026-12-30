@@ -53,6 +53,28 @@
 #include "bb.h"
 #include "lwip/sockets.h"
 #include <unistd.h>
+#include <esp_wifi.h>
+
+// 2026-12-30: the WiFi driver's own buffers are capped. The Arduino core starts it with 32 dynamic RX and 32 dynamic
+// TX buffers of ~2.3 kB each (WiFiGeneric.cpp): up to ~148 kB, more than this node ever has free. A burst of
+// traffic (DMX streams, several browsers, scans of other programs) let the driver take the heap down to < 1 kB for a
+// moment (measured on board 1 with heapwatch.cpp: every allocation below 20 kB free was esf_buf_alloc_dynamic).
+// 12 RX + 16 TX bound it to ~65 kB; frames over that are dropped by the driver (TCP sends them again, the mesh
+// repeats its commands and the DMX stream sends the next frame anyway). rx_ba_win 6 stays <= 12 and <= 2 x static 4.
+// build.sh wraps esp_wifi_init for every variant.
+static const int WIFI_RX_DYN = 12, WIFI_TX_DYN = 16;
+extern "C" esp_err_t __real_esp_wifi_init(const wifi_init_config_t *config);
+extern "C" esp_err_t __wrap_esp_wifi_init(const wifi_init_config_t *config)
+{
+    wifi_init_config_t c = *config;
+#if OFW_WIFI_NOCAP  // bench A/B only
+    return __real_esp_wifi_init(&c);
+#endif
+    if (c.dynamic_rx_buf_num > WIFI_RX_DYN) c.dynamic_rx_buf_num = WIFI_RX_DYN;
+    if (c.tx_buf_type == 1 && c.dynamic_tx_buf_num > WIFI_TX_DYN) c.dynamic_tx_buf_num = WIFI_TX_DYN;
+    if (c.rx_ba_win > c.dynamic_rx_buf_num) c.rx_ba_win = c.dynamic_rx_buf_num;
+    return __real_esp_wifi_init(&c);
+}
 
 // Web sessions are stateless and valid on every node of the fleet (design section 2, phase 4): the cookie
 // is a token ver | era | expiry | random | MAC, MAC = HMAC-SHA256(K_tok, token fields | password version |
@@ -1028,28 +1050,30 @@ static void build_nstat(String &j)
 // ---------------------------------------------------------------------------------------------
 // handlers
 // ---------------------------------------------------------------------------------------------
+// The fleet page (2026-12-30): built once (tools/gen_webui.py) as gzip with its CSP (hashes of its one style and
+// one script block, no per-request nonce) and an ETag. A browser that has it gets 304 (a few hundred bytes); a
+// load sends ~34 kB in 1.4 kB pieces instead of 96 kB in 3 kB pieces (less heap in the TLS and TCP buffers
+// meanwhile, a third of the airtime). Every current browser takes gzip.
 static esp_err_t h_root(httpd_req_t *r)
 {
-    uint8_t nb[9];
-    id_random_bytes(nb, 9);
-    char nonce[19];
-    id_to_hex(nb, 9, nonce);
-    sec_headers(r, nonce);
+    httpd_resp_set_hdr(r, "Strict-Transport-Security", "max-age=63072000");
+    httpd_resp_set_hdr(r, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_hdr(r, "X-Frame-Options", "DENY");
+    httpd_resp_set_hdr(r, "Referrer-Policy", "no-referrer");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-cache");  // keep it, but ask every time (ETag)
+    httpd_resp_set_hdr(r, "ETag", WEBUI_ETAG);
+    httpd_resp_set_hdr(r, "Content-Security-Policy", WEBUI_CSP);
+    char inm[24];
+    if (httpd_req_get_hdr_value_str(r, "If-None-Match", inm, sizeof(inm)) == ESP_OK && !strcmp(inm, WEBUI_ETAG)) {
+        httpd_resp_set_status(r, "304 Not Modified");
+        return httpd_resp_send(r, nullptr, 0);
+    }
     httpd_resp_set_type(r, "text/html; charset=utf-8");
-    // pieces of <= 3 kB straight from flash (a TLS record buffer per piece, not the whole page on the heap)
-    const char *p = WEBUI_HTML;
-    for (;;) {
-        const char *q = strstr(p, "%N%");
-        size_t n = q ? (size_t)(q - p) : strlen(p);
-        while (n) {
-            size_t k = n > 3072 ? 3072 : n;
-            if (httpd_resp_send_chunk(r, p, k) != ESP_OK) return ESP_FAIL;
-            p += k;
-            n -= k;
-        }
-        if (!q) break;
-        if (httpd_resp_send_chunk(r, nonce, strlen(nonce)) != ESP_OK) return ESP_FAIL;
-        p = q + 3;
+    httpd_resp_set_hdr(r, "Content-Encoding", "gzip");
+    for (size_t o = 0; o < WEBUI_GZ_LEN;) {
+        size_t k = WEBUI_GZ_LEN - o > 1400 ? 1400 : WEBUI_GZ_LEN - o;
+        if (httpd_resp_send_chunk(r, (const char *)WEBUI_GZ + o, k) != ESP_OK) return ESP_FAIL;
+        o += k;
     }
     return httpd_resp_send_chunk(r, nullptr, 0);
 }

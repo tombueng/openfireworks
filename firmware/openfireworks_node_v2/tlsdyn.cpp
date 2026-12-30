@@ -92,6 +92,8 @@ struct Dyn {
     uint32_t hs_free0;   // phase 6a: free heap when the session was set up (handshake heap use)
     uint32_t hs_min0;    // lowest free heap since boot at that moment
     uint32_t hs_t0;      // handshake start (ms)
+    int32_t hs_net;      // 2026-12-29: bytes mbedtls holds for this handshake now (its own allocations only)
+    int32_t hs_net_peak; // ... the most of it (the setup's buffers included): the heap this handshake needs
 };
 static Dyn s_t[MAXT];
 // phase 6a: which activity the lowest free heap since boot happened in (diagnostics of the heap churn):
@@ -381,10 +383,31 @@ extern "C" void *__real_mbedtls_calloc(size_t n, size_t size);
 extern "C" void *__wrap_mbedtls_calloc(size_t n, size_t size);
 static volatile bool s_in_hs = false;   // inside a wrapped handshake call (httpd task)
 static uint32_t s_hs_low = 0;           // lowest free heap after an mbedtls allocation during it
+static Dyn *s_hs_d = nullptr;           // the session whose handshake runs (its allocations are counted)
+// The heap a handshake needs = the most mbedtls itself held for it at once (2026-12-29). It was "free heap at
+// the setup - the lowest free heap during it", which also counted every other task's allocations meanwhile:
+// with DMX frames arriving (WiFi RX + AsyncUDP buffers) it read the 26 kB cap, the admission rose to 53 kB and
+// more than half of the new connections were refused at 64 kB free.
+static void hs_count(void *p, bool alloc)
+{
+    if (!p || !s_hs_d) return;
+    int32_t sz = (int32_t)heap_caps_get_allocated_size(p);
+    s_hs_d->hs_net += alloc ? sz : -sz;
+    if (s_hs_d->hs_net < 0) s_hs_d->hs_net = 0;  // (freed what an earlier step of another session took)
+    if (s_hs_d->hs_net > s_hs_d->hs_net_peak) s_hs_d->hs_net_peak = s_hs_d->hs_net;
+}
+extern "C" void __real_mbedtls_free(void *p);
+extern "C" void __wrap_mbedtls_free(void *p);
+void __wrap_mbedtls_free(void *p)
+{
+    if (s_in_hs) hs_count(p, false);
+    __real_mbedtls_free(p);
+}
 void *__wrap_mbedtls_calloc(size_t n, size_t size)
 {
     if (s_in_hs) {
         void *p = __real_mbedtls_calloc(n, size);
+        hs_count(p, true);
         uint32_t f = esp_get_free_heap_size();
         if (!s_hs_low || f < s_hs_low) s_hs_low = f;
         return p;
@@ -438,6 +461,10 @@ int __wrap_mbedtls_ssl_setup(mbedtls_ssl_context *ssl, const mbedtls_ssl_config 
     }
     d->fd = -1;
     d->hs_free0 = free0;
+    {
+        uint32_t f1 = ESP.getFreeHeap();  // the setup's own buffers + context (short: little else runs meanwhile)
+        d->hs_net = d->hs_net_peak = free0 > f1 ? (int32_t)(free0 - f1) : 0;
+    }
     d->hs_min0 = esp_get_minimum_free_heap_size();
     d->hs_t0 = millis();
     d->in_len = s_setup_small > 0 ? HS_IN_LEN : FULL_LEN;   // made small by __wrap_mbedtls_calloc
@@ -455,12 +482,14 @@ int __wrap_mbedtls_ssl_handshake(mbedtls_ssl_context *ssl)
     s_depth++;
     bool outer = d && !s_in_hs;
     if (outer) {
+        s_hs_d = d;
         s_in_hs = true;
         tlsdyn_lm_begin();
     }
     int r = __real_mbedtls_ssl_handshake(ssl);
     if (outer) {
         s_in_hs = false;
+        s_hs_d = nullptr;
         tlsdyn_lm_end(TLM_HS);
     }
     s_depth--;
@@ -469,13 +498,13 @@ int __wrap_mbedtls_ssl_handshake(mbedtls_ssl_context *ssl)
         if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) {
             // what this handshake took: free heap at the setup - the lowest free heap after any mbedtls allocation
             // during it (the setup's own buffers included: hs_free0 is taken before them)
-            if (s_hs_low && d->hs_free0 > s_hs_low) {
-                uint32_t use = d->hs_free0 - s_hs_low;
+            if (d->hs_net_peak > 0) {
+                uint32_t use = (uint32_t)d->hs_net_peak;
                 if (use > s_st.hs_use_max) s_st.hs_use_max = use;
                 s_st.hs_use_last = use;
-                hs_peak_note(use);  // (outliers: other tasks; they age out)
-                if (s_hs_low < s_st.hs_low_min || !s_st.hs_low_min) s_st.hs_low_min = s_hs_low;
+                hs_peak_note(use);
             }
+            if (s_hs_low && (s_hs_low < s_st.hs_low_min || !s_st.hs_low_min)) s_st.hs_low_min = s_hs_low;
             s_hs_low = 0;
             uint32_t ms = millis() - d->hs_t0;
             if (ms > s_st.hs_ms_max) s_st.hs_ms_max = ms;
@@ -615,6 +644,12 @@ void tlsdyn_stats(TlsDynStats *out)
 }
 
 void tlsdyn_reset_min(void) { s_st.heap_min_op = 0; }
+void tlsdyn_low_reset(void)
+{
+    s_st.hs_low_min = 0;
+    s_st.hs_use_max = 0;
+    s_st.heap_min_op = 0;
+}
 
 uint32_t tlsdyn_admit_free(void) { return s_hs_peak + ADMIT_RESERVE; }
 

@@ -110,6 +110,9 @@ _autosave-*
 !/tools/render/package-lock.json
 !/tools/render/package.json
 !/tools/render/shoot_viewer.mjs
+!/tools/render/soak.mjs
+!/tools/render/csp_check.mjs
+!/tools/render/login_trace.mjs
 
 # --- older versions and private data ---
 /_archive_v1/

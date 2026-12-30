@@ -2801,7 +2801,10 @@ static void handle_command(char *line)
         static char m[480];
         if (argc == 1) {
             dmx_status(m, sizeof(m));
-            olog("%s\n", m);
+            for (char *l = m, *e; l && *l; l = e ? e + 1 : nullptr) {  // olog keeps 200 characters per call
+                e = strchr(l, '\n');
+                olog("%.*s\n", e ? (int)(e - l) : (int)strlen(l), l);
+            }
         } else {
             char t[48] = "";
             for (int i = 1; i < argc; ++i) {

@@ -231,7 +231,7 @@ async function jget(u,again){if(u=='/api/cmd'){let j=await wsRpc('GET',u);if(j&&
 // is final for this second, only no answer at all falls back to HTTPS
 if(u=='/api/status'||u=='/api/nstat'){let j=await wsRpc('GET',u);if(j&&j.s&&j.s!=401)return{s:j.s,j:j.b||{}}}
 let r;try{r=await fetch(u,{cache:'no-store'})}catch(e){return null}
-if(r.status==503&&!again){await new Promise(z=>setTimeout(z,1000));return jget(u,1)}if(r.status==401){show(0);wsClose();return null}try{return {s:r.status,j:await r.json()}}catch(e){return {s:r.status,j:{}}}}
+if(r.status==503&&!again){await new Promise(z=>setTimeout(z,1000));return jget(u,1)}if(r.status==401){if(!again&&await autoLogin())return jget(u,1);show(0);wsClose();return null}try{return {s:r.status,j:await r.json()}}catch(e){return {s:r.status,j:{}}}}
 // ---------- WiFi QR code (byte mode, versions 1-6, EC level L) ----------
 function qrEnc(s){
 const EC=[0,10,16,26,18,24,16],NB=[0,1,1,1,2,2,4];
@@ -280,8 +280,10 @@ if(v&&typeof v=='object'&&!Array.isArray(v)){if('~' in v){o[k]=v['~']}else if(Ar
 for(const e of v['@']){const ik=Object.keys(e)[0],t=x.find(y=>y&&y[ik]===e[ik]);if(!t||!dApply(t,e,false))return false}}
 else{if(!x||typeof x!='object'||Array.isArray(x)||!dApply(x,v,false))return false}}else o[k]=v}return true}
 // @@DAPPLY_END@@
+// no admin password set: the page signs in by itself (an empty password; refused at once, and not counted as a failed
+// attempt, when one is set)
 async function autoLogin(){try{let r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'password='});return r.ok}catch(e){return false}}
-let autoN=0;async function start(){let r=await jget('/api/session');if(!r)return setTimeout(start,2000);if(r.s!=200){if(r.s==401&&autoN++<3&&await autoLogin())return setTimeout(start,200);show(0);loginHs();return}autoN=0;csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}
+async function start(){let r=await jget('/api/session');if(!r)return setTimeout(start,2000);if(r.s!=200)return;csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}
 // one socket at a time (review 12h: a slow ticket fetch let the 500 ms timer start a second one, which then held a slot
 // of its own); every handler checks that its socket is still the current one
 async function wsOpen(){if(ws||wsBusy)return;wsBusy=true;let t;try{t=await jget('/api/wsticket')}finally{wsBusy=false}if(ws)return;
@@ -659,5 +661,5 @@ $('lb').onclick=async()=>{let r;try{r=await fetch('/api/login',{method:'POST',he
 if(r.ok){$('le').textContent='';start()}else $('le').textContent=r.status==429?'Too many attempts - wait':r.status==503?'The fleet clock is not ready yet - try again in a few seconds':'Wrong password'};
 $('pw').onkeydown=e=>{if(e.key=='Enter')$('lb').onclick()};
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'){keepAwake();if(!ws)wsOpen()}else holdEnd()});
-(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else if(r&&r.s==401&&await autoLogin())start();else{show(0);loginHs()}let t='node';try{t=localStorage.getItem('ofw_tab2')||t}catch(e){}go($('t-'+t)?t:'node')})();
+(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else{show(0);loginHs()}let t='node';try{t=localStorage.getItem('ofw_tab2')||t}catch(e){}go($('t-'+t)?t:'node')})();
 </script></body></html>

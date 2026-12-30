@@ -579,6 +579,12 @@ on the IDF, station, mDNS `nodes.local`), `net.cpp` (boot channel, `/api/hotspot
 
 **Web page source.** `webui_src/webui_fleet.html` is the page; `firmware/tools/gen_webui.py` writes it into `webui.h`
 (`build.sh` runs it first, so a build is reproducible from the repo). Edit the `.html`, never `webui.h`'s `WEBUI_HTML`.
+Since 2026-12-30 the generator also writes the page as served: `WEBUI_GZ` (gzip level 9, ~34 kB instead of ~96 kB),
+`WEBUI_CSP` (the SHA-256 of its one `<style>` and one `<script>` block, so the bytes never change per request) and
+`WEBUI_ETAG`. `GET /` sends it with `Content-Encoding: gzip` in 1.4 kB pieces, `Cache-Control: no-cache` and the
+ETag; a browser that has it gets `304` with no body. Measured on board 1: the lowest free heap while the page is
+sent rose from 23.5 kB to 31.5 kB, a load takes a third of the airtime. The page signs in by itself when no admin
+password is set (any 401 tries an empty password once, see "Setup").
 Preview with mock data: `python3 firmware/ui_preview/mock_server.py`.
 
 **Fleet channel.** The fleet is no longer fixed on channel 1. The master evaluates the channel 30 s after it became
@@ -844,7 +850,8 @@ device; configured: one fleet certificate on every member, see "Fleet mesh"), ad
 password PBKDF2-HMAC-SHA256 (20 000 iterations, salted), stateless fleet-wide session token in a cookie
 (HMAC under K_tok, HttpOnly, Secure, SameSite=Strict, 30 min sliding, see "Fleet phase 4"), CSRF token header
 derived from it, escalating login lockout per node (2 s … 30 s),
-CSP with a per-request nonce (no inline styles), HSTS/nosniff/DENY/no-referrer/no-store. Device certificate
+CSP with a per-request nonce (no inline styles; the fleet page: SHA-256 hashes of its one style and one script
+block instead, see "Web page source"), HSTS/nosniff/DENY/no-referrer/no-store (the fleet page: no-cache + ETag). Device certificate
 with subjectAltName (IP 192.168.4.1, `node-XXXX.local`), serverAuth EKU, valid from the firmware build date for
 ~825 days (Apple limit). It is stored in NVS and survives `factoryreset`: to renew it, erase the flash and reflash (new
 certificate, new identity). The fleet certificate (SAN IP 192.168.4.1, `nodes-XXXX.local`, `nodes.local`) is
@@ -919,6 +926,23 @@ running for the captive DNS), the timers and fire commands in the console loop (
 on, which kept the free heap under the 45 kB a new HTTPS connection needs (web UI unreachable). Measured on board 1:
 57.5 kB free with DMX on (was 43.7 kB).
 `dmx` (no arguments) also prints the reset counters, free heap and every node's address and safety state.
+
+**Heap under load (2026-12-30).** Three changes, measured on board 1 with `firmware/tools/heap_load.sh` (two browsers
+open, API polling every 3 s, the DMX test at the same time):
+
+* *WiFi driver buffers capped* (`__wrap_esp_wifi_init` in `net.cpp`, every build): the Arduino core starts the driver
+  with 32 dynamic RX and 32 dynamic TX buffers of ~2.3 kB, so a burst of traffic could take ~148 kB, more than is ever
+  free. Now 12 RX + 16 TX (~65 kB at most); frames over that are dropped by the driver (TCP repeats them). Same load,
+  A/B: without the cap the free heap fell to **412 B** and the DMX test stopped half way (no RDM answer); with it the
+  lowest was 5.3 to 9.6 kB and all 22 DMX checks passed.
+* *TLS admission* (`tlsdyn.cpp`): a handshake's heap is now what mbedtls itself holds (`--wrap=mbedtls_calloc/free`),
+  not the drop of the free heap meanwhile (that counted other tasks' buffers too and pushed the limit to 53 kB). The
+  limit is back at 45 kB; 48 of 50 page loads succeeded (was 9 to 12 of 20).
+* *Fleet page* served as gzip with an ETag (see "Web page source").
+
+Bench diagnostics: USB `tls` / `tls clear` (sessions, refusals, handshake heap, lowest free heap and in which activity
+it happened), `heap` / `heap clear` (bench build only, `heapwatch.cpp`: every allocation made while less than 20 kB is
+free, per task and caller; map a caller with `riscv32-esp-elf-addr2line -e <elf> <addr>`).
 
 ## USB commands
 

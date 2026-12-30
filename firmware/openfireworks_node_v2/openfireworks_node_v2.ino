@@ -16,6 +16,9 @@
  * tests, arming/firing, commands) - olog.* (non-blocking log ring) - this file (USB console).
  */
 #include "dmx.h"
+#include "tlsdyn.h"
+#include "heapwatch.h"
+#include "esp_heap_caps.h"
 #include <Arduino.h>
 #include "board.h"
 #include "safety.h"
@@ -52,6 +55,7 @@ static void console_drain(void)  // the log ring to the console (only while a ho
 
 void setup()
 {
+    heapwatch_start();
     // Pins are already safe (constructor). NVS identity first: it may run PBKDF2 and flash writes,
     // which must not happen under the started watchdog (review 1 #18).
     boot_heap_mark(BH_SETUP);
@@ -144,6 +148,39 @@ void loop()
                     continue;
                 }
 #endif
+                if (!strcmp(s_line, "heap") || !strcmp(s_line, "heap clear")) {  // bench: who allocates when low
+                    if (s_line[4]) heapwatch_clear(); else heapwatch_print();
+                    s_len = 0;
+                    continue;
+                }
+                if (!strcmp(s_line, "tls clear")) {
+                    tlsdyn_low_reset();
+                    olog("tls: lowest-heap marks cleared\n");
+                    s_len = 0;
+                    continue;
+                }
+                if (!strcmp(s_line, "tls")) {  // HTTPS sessions: why a new connection is refused
+                    TlsDynStats t;
+                    tlsdyn_stats(&t);
+                    olog("tls: open %lu (max 8), accepted %lu, handshakes ok %lu / failed %lu, freed %lu\n",
+                         (unsigned long)t.open, (unsigned long)t.sessions, (unsigned long)t.hs_ok, (unsigned long)t.hs_fail,
+                         (unsigned long)t.freed);
+                    olog("tls: refused %lu (too many open %lu), admission needs %lu B free, heap %lu (largest %lu), "
+                         "alloc fails %lu\n",
+                         (unsigned long)t.refused, (unsigned long)t.refused_count, (unsigned long)tlsdyn_admit_free(),
+                         (unsigned long)esp_get_free_heap_size(), (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+                         (unsigned long)t.alloc_fail);
+                    olog("tls: handshake heap (mbedtls own) last %lu, max %lu B; lowest free heap in one %lu\n",
+                         (unsigned long)t.hs_use_last, (unsigned long)t.hs_use_max, (unsigned long)t.hs_low_min);
+                    uint32_t lm[TLM_N];
+                    tlsdyn_lm(lm);
+                    olog("tls: lowest free heap since boot %lu; new lows set in: request %lu, push %lu, ws %lu, handshake %lu, "
+                         "conn setup %lu\n",
+                         (unsigned long)esp_get_minimum_free_heap_size(), (unsigned long)lm[TLM_REQ], (unsigned long)lm[TLM_PUSH],
+                         (unsigned long)lm[TLM_WS], (unsigned long)lm[TLM_HS], (unsigned long)lm[TLM_PRE]);
+                    s_len = 0;
+                    continue;
+                }
                 if (!strcmp(s_line, "rekey")) {
                     char err[48] = "";
                     olog("rekey: %s\n", mesh_rekey(err, sizeof(err)) ? "started" : err);
