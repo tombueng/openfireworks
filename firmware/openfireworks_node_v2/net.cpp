@@ -1491,7 +1491,9 @@ static esp_err_t ws_rpc_frame(httpd_req_t *r, int fd, char *b)
     }
     memset(key, 0, sizeof(key));
     // the answer as the pushes: in fragments, and only with the heap for it (else a short 503: the page asks again)
-    if (esp_get_free_heap_size() < send_need(out.length() + 64)) {
+    // 2026-12-30: the copy below (out -> j, sent in fragments) needs ~2 x the answer, plus the fragment's TLS record;
+    // send_need() also kept the 25 kB push reserve, which refused the ~9 kB status on a node with one client
+    if (esp_get_free_heap_size() < 2 * (uint32_t)out.length() + 12000) {
         st = 503;
         out = "{\"error\":\"busy, retry\"}";
         s_low503_n++;
@@ -1683,11 +1685,14 @@ static esp_err_t h_cert(httpd_req_t *r)
     return httpd_resp_send(r, s_cert ? s_cert : "", HTTPD_RESP_USE_STRLEN);
 }
 
+// ~9 kB JSON + the 4 kB snapshot; send_json sends it in 1.4 kB chunks. 2026-12-30: was 54000 (from before the WiFi
+// buffer cap, net.cpp __wrap_esp_wifi_init). The node idles at ~62 kB free and one open TLS session takes ~20 kB, so
+// with the page's own connection open the status was refused (503) nearly always and the board stayed empty.
+static const uint32_t STATUS_HEAP = 34000;
 static esp_err_t h_status(httpd_req_t *r)
 {
     Session *s = need_session(r);
-    // ~9 kB JSON + the 4 kB snapshot, sending ~2.5 x the answer (12h: a 7 kB answer went 24 kB deep), 25 kB reserve
-    if (!s || low_heap(r, 54000)) return ESP_OK;
+    if (!s || low_heap(r, STATUS_HEAP)) return ESP_OK;
     String j;
     build_status(j, s);
     return send_json(r, "200 OK", j.c_str());
@@ -2490,7 +2495,7 @@ static int rpc_do(const char *m, const char *path, char *body, String &out)
         return 200;
     }
     if (!post && !strcmp(path, "/api/status")) {
-        if (esp_get_free_heap_size() < 54000) return out = "{\"error\":\"busy, retry\"}", 503;  // (as h_status)
+        if (esp_get_free_heap_size() < STATUS_HEAP) return out = "{\"error\":\"busy, retry\"}", 503;  // (as h_status)
         build_status(out, nullptr);
         return 200;
     }

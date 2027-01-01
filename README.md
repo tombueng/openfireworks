@@ -67,7 +67,7 @@ slider).
 
 ### Node web UI
 
-<img src="firmware/openfireworks_node_v2/ui_fleet_phone.png" alt="Fleet web UI on a phone: one tile per node with state, LEDs, clock and link, STOP bar at the bottom" width="300" align="right">
+<img src="firmware/openfireworks_node_v2/ui_fleet_phone.png" alt="Node web UI on a phone, Simple view: state with what is missing before arming, a big ARM button and the 24 channels as tiles" width="300" align="right">
 
 Every node serves its own HTTPS web UI (no cloud, no app): all 24 channels with plug detect, continuity and
 fire state, live supply voltages, self-test and battery-under-load results, arming, single-channel fire and
@@ -75,7 +75,13 @@ cue sequences. Built mobile first for a cold night outside with gloves: big touc
 full-width bar at the thumb, press-and-hold to fire, a loud "no connection" banner, a high-contrast daylight
 theme and the screen kept awake.
 
-*(Screenshot from the UI mock server with simulated data.)*
+**Simple view first.** With a single node the page opens on the Simple view: the state, what is still missing
+before arming (battery, self-test, an igniter) with a one-tap fix, one big ARM button and the 24 channels as
+numbered tiles. Armed, a channel fires when you hold its tile until the bar is full. Fire plans, fleet, mesh,
+show, alarms, black box and settings sit behind **More**; with several nodes the tabs are always shown. The STOP
+bar appears only while something is armed, arming or firing.
+
+*(Screenshot of a real node, SW1 off, two jacks with a plug but no continuity.)*
 
 <br clear="right">
 

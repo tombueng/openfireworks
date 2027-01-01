@@ -113,6 +113,8 @@ _autosave-*
 !/tools/render/soak.mjs
 !/tools/render/csp_check.mjs
 !/tools/render/login_trace.mjs
+!/tools/render/phone_shot.mjs
+!/tools/render/phone_local.mjs
 
 # --- older versions and private data ---
 /_archive_v1/

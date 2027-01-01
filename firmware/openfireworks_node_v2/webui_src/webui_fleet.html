@@ -2,7 +2,7 @@
 <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name=color-scheme content="dark light">
 <title>Fleet</title>
 <style nonce="%N%">
-@@CSS@@body{padding-bottom:calc(92px + env(safe-area-inset-bottom))}
+@@CSS@@body.hot{padding-bottom:calc(92px + env(safe-area-inset-bottom))}body:not(.hot) .stopbar{display:none}
 header{flex-wrap:wrap;padding-bottom:0}
 .tabs{display:flex;gap:4px;overflow-x:auto;width:100%;margin:6px -10px 0;padding:0 10px 6px;scrollbar-width:none}.tabs::-webkit-scrollbar{display:none}
 .tabs button{min-height:44px;padding:6px 12px;font-size:15px;border-radius:10px;white-space:nowrap;flex:0 0 auto}
@@ -13,6 +13,20 @@ header{flex-wrap:wrap;padding-bottom:0}
 #banner{position:sticky;top:0;z-index:6;display:flex;gap:8px;align-items:center;background:#8a0000;color:#fff;padding:8px 10px;font-weight:800}
 #banner .t{flex:1;min-width:0}#banner button{min-height:44px;background:#fff;color:#8a0000;border-color:#fff;font-weight:800}
 #banner.warn{background:#7a5200}#banner.warn button{color:#7a5200}
+#menu{min-height:44px;padding:6px 14px;font-weight:800;margin-left:6px}body:not(.solo) #menu{display:none}body.solo:not(.menu) #tabs{display:none}
+.ez{max-width:640px;margin:auto}
+.ezs{text-align:center;font-size:26px;font-weight:900;padding:6px 0 2px}.ezs.ARMED{color:var(--arm)}.ezs .mu{display:block;font-size:15px;font-weight:600}
+.ezreq{margin:6px 0 0;padding:0;list-style:none}.ezreq li{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:16px}.ezreq li span{flex:1}
+.ezarm{display:block;width:100%;min-height:84px;font-size:28px;font-weight:900;letter-spacing:.06em;margin-top:8px}
+.ezarm.dis{background:var(--card);border:3px solid var(--line);color:var(--tx);min-height:60px;font-size:20px}
+.ezg{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.ezt{position:relative;overflow:hidden;min-height:74px;padding:4px;border:3px solid var(--line);border-radius:12px;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1;touch-action:none;-webkit-user-select:none;user-select:none}
+.ezt b{font-size:26px;font-weight:900;position:relative}.ezt small{font-size:12px;font-weight:700;position:relative;color:var(--mu)}
+.ezt.k-ok{border-color:var(--ok)}.ezt.k-ok small{color:var(--ok)}.ezt.k-open{border-color:var(--warn)}.ezt.k-open small{color:var(--warn)}
+.ezt.k-short{border-color:var(--bad)}.ezt.k-noplug{opacity:.45}.ezt.k-fired{opacity:.6}
+.ezt.k-fire{background:var(--fire);border-color:#ff9db0;color:var(--firetx)}.ezt.k-fire small{color:var(--firetx)}
+.ezt::before{content:"";position:absolute;left:0;bottom:0;right:0;height:0;background:#fff;opacity:.6}.ezt.hold::before{height:100%;transition:height .9s linear}
+.ezh{text-align:center;margin-top:10px;font-size:15px}
 #conn{background:#7a1d00;color:#fff;font-weight:800;text-align:center;padding:8px;font-size:16px}
 main{padding:10px;max-width:1200px;margin:auto}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
 h2{font-size:15px;margin:0 0 8px;color:var(--mu);text-transform:uppercase;letter-spacing:.05em}
@@ -101,7 +115,7 @@ code{font-size:14px}
 </style></head><body>
 <header><div class=t><b id=hn>Fleet</b> <span id=hb class="badge BOOT">...</span><div class=mu id=hsub>connecting…</div></div>
 <button class=sunb id=sun>Sun</button>
-<nav class=tabs id=tabs><button data-t=node class=on>Fire</button><button data-t=fleet>Fleet</button><button data-t=mesh>Mesh</button><button data-t=show>Show</button><button data-t=alarms>Alarms<span id=acnt class="cnt hide">0</span></button><button data-t=log>Black box</button><button data-t=set>Settings</button></nav></header>
+<button id=menu>&#9776; More</button><nav class=tabs id=tabs><button data-t=easy class=on>Simple</button><button data-t=node>Fire plan</button><button data-t=fleet>Fleet</button><button data-t=mesh>Mesh</button><button data-t=show>Show</button><button data-t=alarms>Alarms<span id=acnt class="cnt hide">0</span></button><button data-t=log>Black box</button><button data-t=set>Settings</button></nav></header>
 <div id=banner class=hide><div class=t id=bt></div><button id=bmute>Mute</button><button id=bview>View</button><button id=back>Ack all</button></div>
 <div id=conn class=hide></div>
 <main>
@@ -146,7 +160,12 @@ code{font-size:14px}
 <div id=lmsg class="mu mt"></div></div>
 <div class=card><div class="tw ev" id=llist></div></div>
 </section>
-<section id=t-node>
+<section id=t-easy class=hide><div class=ez>
+<div class=card><div class=ezs id=ezs>…</div><ul class=ezreq id=ezreq></ul><div id=ezb></div></div>
+<div class=ezg id=ezg></div>
+<div class="ezh mu" id=ezh></div>
+</div></section>
+<section id=t-node class=hide>
 <div class=card><div class=row><div class="grow big" id=nhead></div></div><div class=err id=fault></div>
 <div id=nban></div><ol class="steps mt" id=steps></ol>
 <div class="tst mt"><button id=scan class=sm>Continuity</button><button id=self class=sm>Self-test</button><button id=bat class=sm>Battery</button></div></div>
@@ -312,15 +331,16 @@ if(!ws&&n-wsT>3000&&n>busyT)wsOpen();
 // polling only without a socket, or when an open one stays silent for 8 s (12h: a page that polled while its socket
 // waited for the first record kept a TLS session of its own open, and the node then lacked the heap for that record)
 if(n>busyT&&(!ws||n-Math.max(lastF,wsT0)>8000)&&n-pollT>1000)pollFleet();
-if(tab=='node'&&n-lastS>900&&n>busyT)nodeTick();
+if((tab=='node'||tab=='easy')&&n-lastS>900&&n>busyT)nodeTick();
 // no answer from this node for 3 s: FIRE / ARM are hidden (a stale view must never be fired from)
+if(tab=='easy'&&nOk&&n-nOk>STALE_MS){if(holdEl&&$('ezg').contains(holdEl))holdEnd();$('ezs').innerHTML='NO ANSWER<span class=mu>from the box for '+Math.round((n-nOk)/1000)+' s</span>';$('ezb').innerHTML='';ezLast=''}
 if(tab=='node'&&nOk&&n-nOk>STALE_MS){$('fact').classList.add('hide');if(holdEl&&$('fact').contains(holdEl))holdEnd();$('nmsg').textContent='NO ANSWER from the node for '+Math.round((n-nOk)/1000)+' s: FIRE hidden'}conn()},500);
 function stale(){return !lastF||Date.now()-lastF>STALE_MS}
 function conn(){let c=$('conn');if(Date.now()<busyT){c.textContent='This node already serves 4 live screens: retrying in a few seconds (or join the WiFi of another node)'+(lastF?' — data '+Math.round((Date.now()-lastF)/1000)+' s old':'');c.classList.remove('hide')}else if(lastF&&stale()){c.textContent='NO CONNECTION to the fleet — data '+Math.round((Date.now()-lastF)/1000)+' s old';c.classList.remove('hide')}else c.classList.add('hide');
 $('hsub').textContent=(F?F.ssid+' · ':'')+(wsOk?'live':'polling')+(F&&F.web?' · '+F.web.ws+' live client(s) here':'')}
 // ---------- fleet state ----------
 function nodeOf(n){return F&&F.nodes.find(x=>x.num==n)}
-function onFleet(j){if(!j.alarmLog&&F&&F.alarmLog)j.alarmLog=F.alarmLog;F=j;lastF=Date.now();hsSave();renderHead();alarmsCheck();if(tab=='fleet')renderFleet();if(tab=='mesh')renderMesh();if(tab=='alarms')renderAlarms();if(tab=='show')renderShow();if(tab=='set')renderSet();if(sheetN)renderSheet()}
+function onFleet(j){if(!j.alarmLog&&F&&F.alarmLog)j.alarmLog=F.alarmLog;F=j;lastF=Date.now();hsSave();soloCheck();renderHead();hotCheck();alarmsCheck();if(tab=='fleet')renderFleet();if(tab=='mesh')renderMesh();if(tab=='alarms')renderAlarms();if(tab=='show')renderShow();if(tab=='set')renderSet();if(sheetN)renderSheet()}
 function renderHead(){let m=nodeOf(F.master),pres=F.nodes.filter(x=>x.status=='present').length,act=F.nodes.filter(x=>x.status!='removed').length;
 $('hn').textContent=F.ssid||'Fleet';let st=fleetState();let b=$('hb');b.textContent=st;b.className='badge '+(st=='ARMED'?'ARMED':st=='SAFE'?'SAFE':st=='FAULT'?'FAULT':'BOOT');
 $('fsum').textContent='Master #'+F.master+(m?' '+m.name:'')+' · '+pres+' of '+act+' present';$('fwhy').textContent=F.reason+' · epoch '+F.epoch+(F.liveLock?' · live lock':'')}
@@ -414,7 +434,7 @@ function sndSet(on){try{localStorage.setItem('ofw_snd',on?'1':'0')}catch(e){}if(
 let sndOsc=[],sndLast=0;
 function sndStop(){sndOsc.forEach(o=>{try{o.stop()}catch(e){}});sndOsc=[];try{navigator.vibrate&&navigator.vibrate(0)}catch(e){}}
 function alarmsCheck(){let act=(F.alarms||[]).filter(a=>a.active),un=act.filter(a=>!a.acked),c=$('acnt');c.textContent=un.length;c.classList.toggle('hide',!un.length);
-let b=$('banner');if(un.length){b.classList.remove('hide');b.classList.toggle('warn',un.every(a=>/link|clock|firmware|master changed/.test(a.type)));$('bt').textContent=un.length+' alarm'+(un.length>1?'s':'')+': '+un[0].text}else b.classList.add('hide');
+let b=$('banner'),info=un.every(a=>/link|clock|firmware|master changed/.test(a.type));if(un.length&&!(info&&document.body.classList.contains('solo'))){b.classList.remove('hide');b.classList.toggle('warn',un.every(a=>/link|clock|firmware|master changed/.test(a.type)));$('bt').textContent=un.length+' alarm'+(un.length>1?'s':'')+': '+un[0].text}else b.classList.add('hide');
 let nw=un.filter(a=>!ackSeen.has(a.id));if(nw.length){nw.forEach(a=>ackSeen.add(a.id));if(alarmsCheck.init&&Date.now()-sndLast>30000)alert2()}alarmsCheck.init=1}
 function alert2(force){if(!force&&!sndOn())return;sndLast=Date.now();sndStop();buzz([200,100,200]);try{if(!actx)return;let t=actx.currentTime;[0,.25,.5].forEach(d=>{let o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;g.gain.setValueAtTime(.25,t+d);g.gain.setValueAtTime(0,t+d+.15);o.connect(g);g.connect(actx.destination);o.start(t+d);o.stop(t+d+.16);sndOsc.push(o)})}catch(e){}}
 document.addEventListener('pointerdown',()=>{try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state=='suspended')actx.resume()}catch(e){}keepAwake()});
@@ -536,7 +556,7 @@ $('fault').textContent=s.state=='FAULT'?'FAULT: '+s.fault+' — reset the node (
 let sh=armed||s.seqRun?'':stepsHtml(s);if(sh!==lastCd){$('steps').innerHTML=sh;lastCd=sh}
 $('nban').innerHTML=armed?'<div class=armst>ARMED — select below and hold FIRE. STOP disarms.</div>':'';
 ['scan','self','bat'].forEach(i=>$(i).disabled=s.state!='SAFE'||s.armPending);
-boardRender(s);fireRender(s);
+boardRender(s);fireRender(s);easyRender(s);hotCheck();
 let g='<table><tr><th>jack</th><th>state</th><th>sense</th><th>last pulse</th><th>override</th></tr>';s.ch.forEach((c,i)=>{let r=c.cls=='ok'||c.cls=='short'?'&lt;0.5 kΩ':(c.r!=null&&c.r>=0?'~'+Math.round(c.r/1000)+' kΩ':'');
 g+='<tr><td><b>J'+(i+1)+'</b></td><td class="cls c-'+c.cls+'">'+(CLN[c.cls]||'?')+(c.fault?'<div class=err>'+esc(c.fault)+'</div>':'')+'</td><td>'+(c.v!=null&&c.v>=0?c.v.toFixed(2)+' V ':'')+r+'</td><td>'+(c.fired?resTxt(c)+' '+(c.fms||0).toFixed(1)+' ms, '+ago(c.firedAgo/1000)+' ago':'-')+'</td><td>'+
 (s.state=='SAFE'&&c.cls!='noplug'?'<label class="ov'+(c.ovr?' on':'')+'"><input type=checkbox data-o='+i+(c.ovr?' checked':'')+'>override</label>':c.ovr?'on':'-')+'</td></tr>'});g+='</table>';
@@ -547,6 +567,44 @@ kv('stk',Object.keys(s.st).filter(k=>k!='at').map(k=>[k,'<b class="'+s.st[k]+'">
 $('sq').textContent=s.seqRun?'running: cue '+s.seqIdx+'/'+s.seqN+' at '+(s.seqT/1000).toFixed(1)+' s':s.seqN?s.seqN+' cue(s) loaded':'no cues loaded';$('go').disabled=!armed||s.seqRun||!s.seqN;$('ld').disabled=armed||s.seqRun;
 $('ev').textContent=s.ev.map(e=>'['+(e.t/1000).toFixed(1)+'] '+e.m).join('\n');if(document.activeElement!=$('pl'))$('pl').value=s.pulse;$('bth').classList.toggle('hide',!s.birthUnknown)}
 function act(){actUp=S?S.uptime:-1;lastFa='';setTimeout(loadNode,400)}
+// ---------- Simple view: ARM, then hold a channel to fire it (no plans, no fleet) ----------
+let ezLast='',ezOk=false;
+function ezBuild(){let h='';for(let i=0;i<24;i++)h+='<button class=ezt data-e='+i+'><b>'+(i+1)+'</b><small></small></button>';$('ezg').innerHTML=h;ezOk=true}
+function easyRender(s){if(!ezOk)ezBuild();let armed=s.state=='ARMED',tl=armed?Math.max(0,s.armTimeoutS-Math.round(s.armedMs/1000)):0,
+ vb=s.vrest,n=s.ch.filter(c=>c.cls=='ok'&&!c.fired).length,req=[],st,b='',hint='';
+ if(s.state=='FAULT')st='FAULT<span class=mu>'+esc(s.fault)+' — switch SW1 off and on</span>';
+ else if(s.state=='BOOT')st='starting…';
+ else if(s.seqRun)st='FIRING<span class=mu>cue '+s.seqIdx+' / '+s.seqN+' — STOP aborts</span>';
+ else if(s.armPending)st='Press BOOT on the box<span class=mu>'+Math.ceil(s.armPendingMs/1000)+' s left</span>';
+ else if(armed)st='ARMED<span class=mu>disarms by itself in '+Math.floor(tl/60)+':'+('0'+tl%60).slice(-2)+'</span>';
+ else st='SAFE<span class=mu>battery '+vb+' V · '+n+' igniter'+(n==1?'':'s')+' ready</span>';
+ if(!armed&&!s.seqRun&&!s.armPending&&s.state=='SAFE'){
+  if(vb<4.6)req.push(['<b>'+(vb<2?'No battery':'Battery low ('+vb+' V)')+'</b>: '+(vb<2?'switch SW1 on, batteries in':'needs 4.6 V'),'bat','Test']);
+  if(s.st.all!='pass')req.push(['<b>Self-test needed</b>'+(s.st.all=='FAIL'?' (it failed)':''),'self','Run']);
+  if(!n)req.push(['<b>No igniter</b>: plug one in (its LED turns green)','scan','Check']);
+  b='<button class="armb ezarm" data-z=arm'+(ready(s)&&!stale()?'':' disabled')+'>ARM</button>';
+  hint=ready(s)?'ARM, then hold a red channel to fire it.':'Fix the points above, then ARM.'}
+ else if(armed&&!s.seqRun){b='<button class="ezarm dis" data-z=dis>Disarm</button>';hint='Hold a red channel until the bar is full: it fires.'}
+ let rq=req.map(r=>'<li><span>'+r[0]+'</span><button data-z='+r[1]+'>'+r[2]+'</button></li>').join(''),key=st+'|'+rq+'|'+b+'|'+hint;
+ if(key!==ezLast){$('ezs').className='ezs '+s.state;$('ezs').innerHTML=st;$('ezreq').innerHTML=rq;$('ezb').innerHTML=b;$('ezh').textContent=hint;ezLast=key}
+ s.ch.forEach((c,i)=>{let e=document.querySelector('#ezg [data-e="'+i+'"]');if(!e)return;let k,t;
+  if(c.fired&&!(armed&&c.elig)){k='fired';t=c.res=='aborted'||c.res=='error'?resTxt(c):'fired'}
+  else if(armed&&c.elig){k='fire';t='HOLD'}
+  else{k=c.cls;t=c.cls=='ok'?'ready':c.cls=='open'?'open':c.cls=='short'?'short!':c.cls=='noplug'?'—':'?'}
+  let cn='ezt k-'+k+(e===holdEl?' hold':'');if(e.className!==cn)e.className=cn;let sm=e.querySelector('small');if(sm.textContent!==t)sm.textContent=t})}
+$('ezb').addEventListener('click',async ev=>{let z=ev.target.closest('[data-z]');if(!z||!S)return;
+ if(z.dataset.z=='arm'){if(!ready(S)||stale())return;keepAwake();if(!await ask('ARM the box? Afterwards a channel fires when you hold it.'+(S.armBtn?' Then press BOOT on the box within 30 s.':''),'ARM'))return;await post('/api/arm');act()}
+ else if(z.dataset.z=='dis'){cmd(me,'disarm');act()}});
+$('ezreq').addEventListener('click',ev=>{let z=ev.target.closest('[data-z]');if(!z)return;post(z.dataset.z=='self'?'/api/selftest':z.dataset.z=='bat'?'/api/batt':'/api/scan');act()});
+$('ezg').addEventListener('pointerdown',ev=>{let e=ev.target.closest('[data-e]');if(!e||!S)return;ev.preventDefault();let i=+e.dataset.e,c=S.ch[i];
+ if(S.state!='ARMED'||!c||!c.elig){if(S.state!='ARMED')toast(c&&c.cls=='ok'?'ARM first, then hold the channel':'Channel '+(i+1)+': '+(c?CLN[c.cls]:'?'));return}
+ holdStart(e,()=>post('/api/fire','ch='+i).then(act))});
+$('ezg').addEventListener('contextmenu',ev=>ev.preventDefault());
+// one node: the Simple view first, everything else behind "More"
+// STOP only when something is armed, arming or firing (this node or any node of the fleet)
+function hotCheck(){let h=!!(S&&(S.state=='ARMED'||S.armPending||S.seqRun));if(F){let st=fleetState();h=h||st=='ARMED'||st=='LIVE'}document.body.classList.toggle('hot',h)}
+function soloCheck(){if(!F)return;let solo=F.nodes.filter(x=>x.status!='removed'&&x.status!='never').length<=1;document.body.classList.toggle('solo',solo);if(solo&&!soloCheck.d&&!document.body.classList.contains('menu')&&tab!='easy')go('easy');soloCheck.d=1}
+$('menu').onclick=()=>{let o=document.body.classList.toggle('menu');$('menu').innerHTML=o?'&#10005; Close':'&#9776; More';if(!o)go('easy')};
 function nRe(){if(S)renderNode(S)}
 $('board').addEventListener('click',ev=>{let e=ev.target.closest('[data-c]');if(!e||!S)return;let i=+e.dataset.c,o=sel.indexOf(i);
 if(o>=0)sel.splice(o,1);else{if(S.ch[i].cls=='noplug'&&!S.ch[i].ovr){toast('J'+(i+1)+': no plug');return}sel.push(i);buzz(15)}selSave();nRe()});
@@ -651,7 +709,7 @@ let r=await post('/api/hotspot','ssid='+encodeURIComponent(ss)+'&pass='+encodeUR
 $('hsclr').onclick=async()=>{if(!await ask('Clear the hotspot? The master leaves it; the fleet stays on its channel.'))return;let r=await post('/api/hotspot','clear=1');if(!r)return;$('hsm').textContent=r.ok?'cleared':'refused';try{localStorage.removeItem('ofwHsIp')}catch(e){}};
 // ---------- navigation, STOP, login, theme ----------
 function go(t){tab=t;document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==t));document.querySelectorAll('main section').forEach(s=>s.classList.toggle('hide',s.id!='t-'+t));
-try{localStorage.setItem('ofw_tab2',t)}catch(e){}if(F)onFleet(F);if(t=='node')loadNode();window.scrollTo(0,0)}
+try{localStorage.setItem('ofw_tab2',t)}catch(e){}if(F)onFleet(F);if(t=='node'||t=='easy')loadNode();window.scrollTo(0,0)}
 $('tabs').addEventListener('click',e=>{let b=e.target.closest('[data-t]');if(b)go(b.dataset.t)});
 function stop(){if(Date.now()-stopT<400)return;stopT=Date.now();buzz([120,60,120]);holdEnd();if(ws&&ws.readyState==1)try{ws.send('s')}catch(e){}fetch('/api/stop',{method:'POST'}).then(()=>toast('STOP sent to every node'),()=>toast(ws?'STOP sent over the live link':'STOP: no connection!'))}
 $('stop').addEventListener('pointerdown',ev=>{ev.preventDefault();stop()});$('stop').onclick=stop;
@@ -661,5 +719,5 @@ $('lb').onclick=async()=>{let r;try{r=await fetch('/api/login',{method:'POST',he
 if(r.ok){$('le').textContent='';start()}else $('le').textContent=r.status==429?'Too many attempts - wait':r.status==503?'The fleet clock is not ready yet - try again in a few seconds':'Wrong password'};
 $('pw').onkeydown=e=>{if(e.key=='Enter')$('lb').onclick()};
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'){keepAwake();if(!ws)wsOpen()}else holdEnd()});
-(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else{show(0);loginHs()}let t='node';try{t=localStorage.getItem('ofw_tab2')||t}catch(e){}go($('t-'+t)?t:'node')})();
+(async()=>{let r=await jget('/api/session');if(r&&r.s==200){csrf=r.j.csrf;me=r.j.self;show(1);wsOpen();pollFleet();setTimeout(pwAfterCheck,500)}else{show(0);loginHs()}let t='easy';try{t=localStorage.getItem('ofw_tab2')||t}catch(e){}go($('t-'+t)?t:'easy')})();
 </script></body></html>
